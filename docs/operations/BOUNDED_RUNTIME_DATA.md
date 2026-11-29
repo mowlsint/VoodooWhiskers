@@ -4,7 +4,7 @@
 
 The GitHub Pages application and its source code stay on `main`. Generated live products continue to use the same repository-relative paths and JSON/GeoJSON schemas, but workflows now publish those products to the `runtime-data` branch.
 
-The web interface reads current products from the raw `runtime-data/public/` tree. Magic Paws mirrors the same public paths from that branch. SAR encrypted workbench state remains on its existing artifact-backed path.
+The web interface reads current products from the raw `runtime-data/public/` tree. The Downloads section fetches the current file from that branch when clicked and saves it with the manifest filename. Old copies of generated downloads and live vessel products are removed from the Pages source. The static aircraft directory and flag references are served with the interface. Magic Paws mirrors the public products from `runtime-data`. SAR encrypted workbench state remains on its existing artifact-backed path.
 
 ## How updates are bounded
 
@@ -18,6 +18,7 @@ The existing Git history on `main` is not rewritten. Moving future updates to `r
 
 - The same `data/`, `public/data/`, and `public/downloads/` product paths remain available on the runtime branch.
 - Existing 14-day retention, product-size guards, workflows, schedules and permission scopes remain in place.
+- When a build replaces a rolling history manifest, runtime publication carries through removal of expired shards even when the old shard existed only on `runtime-data`.
 - Pages deployment still builds the interface from `main`; data-only updates do not need a Pages rebuild.
 - The SAR artifact guard continues to prune only older confirmed successful Pages build artifacts, protecting the newest three and unknown or active runs.
 - If a runtime publication fails, the prior snapshot remains available. The workflow reports the failure instead of falling back to a Git commit on `main`.

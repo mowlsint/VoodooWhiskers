@@ -13,6 +13,8 @@ def test_native_sample_to_public_products_and_retention(tmp_path):
     for folder in ('scripts','config'):
         shutil.copytree(source/folder,root/folder,ignore=shutil.ignore_patterns('__pycache__'))
     data=root/'data';data.mkdir()
+    for filename in ('false_flag_watchlist.csv', 'flag_risk_reference.csv'):
+        shutil.copyfile(source/'data'/filename, data/filename)
     now=datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     (data/'watchlist_master.csv').write_text('name,imo,mmsi,track_sanctions,track_shadowfleet\nOFFLINE FIXTURE,9179842,273123456,true,false\n')
     script='''import json,sys

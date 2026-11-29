@@ -93,12 +93,16 @@
     }catch(_error){return url;}
   }
 
-  async function fetchText(url){
+  async function fetchLiveFile(url){
     const sourceUrl = liveDataUrl(url);
     const sep = sourceUrl.includes("?") ? "&" : "?";
     const response = await fetch(`${sourceUrl}${sep}t=${Date.now()}`, {cache:"no-store",signal:AbortSignal.timeout(30000)});
     if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
-    return response.text();
+    return response;
+  }
+
+  async function fetchText(url){
+    return (await fetchLiveFile(url)).text();
   }
 
   async function fetchJson(url){
@@ -418,19 +422,50 @@
     return `${(n/1024/1024).toFixed(1)} MB`;
   }
 
+  async function downloadProduct(event){
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    const link = event.currentTarget;
+    if (link.getAttribute("aria-busy") === "true") return;
+    const filename = link.dataset.filename;
+    const status = $("downloadStatus");
+    link.setAttribute("aria-busy", "true");
+    status.textContent = `Downloading ${filename}…`;
+    try {
+      const response = await fetchLiveFile(link.href);
+      const blob = await response.blob();
+      if (!blob.size) throw new Error("Empty download");
+      const url = URL.createObjectURL(blob);
+      const save = document.createElement("a");
+      save.href = url;
+      save.download = filename;
+      save.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status.textContent = `Download started for ${filename}.`;
+    } catch (_error) {
+      status.textContent = `Could not download ${filename}. Try again.`;
+    } finally {
+      link.removeAttribute("aria-busy");
+    }
+  }
+
   async function loadDownloads(){
     try{
       const manifestUrl = new URL(paths.downloads, window.location.href);
+      const downloadDirectory = new URL(".", manifestUrl).href;
       const manifest = await fetchJson(manifestUrl.href);
       const root = $("downloadLinks");
       root.innerHTML = "";
       for (const product of manifest.products || []){
         const href = String(product.href || "").trim();
         if (!href) continue;
+        const productUrl = new URL(href, manifestUrl);
+        if (!productUrl.href.startsWith(downloadDirectory)) continue;
         const a = document.createElement("a");
-        a.href = new URL(href, manifestUrl).href;
-        a.download = product.filename || "";
+        a.href = liveDataUrl(productUrl.href);
+        a.dataset.filename = product.filename || productUrl.pathname.split("/").pop();
         a.innerHTML = `<span>${esc(product.label)}</span><small>${esc(formatBytes(product.size_bytes))}</small>`;
+        a.addEventListener("click", downloadProduct);
         root.appendChild(a);
       }
       if (!root.children.length) root.innerHTML = '<span class="empty">No download products are available.</span>';

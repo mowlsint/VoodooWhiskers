@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Restore and publish bounded live data without adding each update to main history."""
+import json
 import os
 import sys
 import subprocess
 import tempfile
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +13,11 @@ BRANCH = os.environ.get("RUNTIME_DATA_BRANCH", "runtime-data")
 PREFIXES = ("data/", "public/data/", "public/downloads/")
 # The source checkout owns these curated inputs used by the public builders.
 CURATED_FLAG_INPUTS = ("data/false_flag_watchlist.csv", "data/flag_risk_reference.csv")
+ROLLING_SHARDS = {
+    "data/voi_history_14d": "voi-history-*.jsonl",
+    "public/data/vessels/voi_history_14d": "voi-history-*.jsonl",
+    "public/data/vessels/gfw_events_14d": "part-*.json",
+}
 BASE_ENV = "RUNTIME_DATA_BASE"
 
 
@@ -107,6 +114,23 @@ def staged_paths():
     return [p.decode("utf-8", "surrogateescape") for p in raw.split(b"\0") if p]
 
 
+def removed_runtime_shards(baseline, staged, changes):
+    """Find deleted shards that were never tracked by the main checkout."""
+    removed = set()
+    for directory, pattern in ROLLING_SHARDS.items():
+        manifest = f"{directory}/manifest.json"
+        if changes.get(manifest) is None:
+            continue
+        parts = json.loads(git("show", f":{manifest}").stdout)["parts"]
+        retained = {part["filename"] for part in parts}
+        for name in baseline.keys() - staged.keys():
+            parent, _, filename = name.rpartition("/")
+            if (parent == directory and fnmatchcase(filename, pattern)
+                    and filename not in retained and not (ROOT / name).exists()):
+                removed.add(name)
+    return removed
+
+
 def publish(message):
     base = os.environ.get(BASE_ENV)
     if not base:
@@ -121,12 +145,15 @@ def publish(message):
         new = staged.get(name)
         if new != old:
             changes[name] = new
+    removed_shards = removed_runtime_shards(base_entries, staged, changes)
+    changes.update(dict.fromkeys(removed_shards))
     if not changes:
         print("No live data changes to publish.")
     for attempt in range(1, 6):
         git("fetch", "--no-tags", "origin",
             f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
         latest = git("rev-parse", f"refs/remotes/origin/{BRANCH}").stdout.decode().strip()
+        latest_entries = tree_entries(latest) if removed_shards else {}
         temp_name, temp_index = tempfile.mkstemp(prefix="runtime-index-")
         os.close(temp_name)
         try:
@@ -136,6 +163,8 @@ def publish(message):
             git("read-tree", latest, env=index_env)
             for name, entry in changes.items():
                 if entry is None:
+                    if name in removed_shards and latest_entries.get(name) != base_entries[name]:
+                        continue
                     git("update-index", "--force-remove", name, env=index_env)
                 else:
                     mode, oid = entry

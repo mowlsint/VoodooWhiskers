@@ -1,4 +1,5 @@
 """Regression coverage for restoring live data over a source checkout."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -56,3 +57,44 @@ class RuntimeDataRestoreTests(unittest.TestCase):
         self.assertEqual(os.environ[store.BASE_ENV], base)
         self.assertEqual(git("diff", "--cached", "--name-only").stdout, b"")
         store.ensure_no_unstaged()
+
+    def test_publish_removes_expired_shards_absent_from_main(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ):
+            root = Path(directory)
+            with patch.object(store, "ROOT", root), patch.object(store, "BRANCH", "runtime-data"):
+                git = store.git
+                git("init", "--quiet", "-b", "main")
+                git("config", "user.name", "Local test")
+                git("config", "user.email", "test@example.invalid")
+                git("commit", "--quiet", "--allow-empty", "-m", "Source without generated data")
+                git("remote", "add", "origin", str(root))
+                git("switch", "--quiet", "-c", "runtime-data")
+
+                # Seed the three live trees restored by a regular workflow.
+                (root / "public/downloads").mkdir(parents=True)
+                (root / "public/downloads/manifest.json").write_text("{}")
+                expired = "voi-history-2026-11-10-part-001.jsonl"
+                retained = "voi-history-2026-11-25-part-001.jsonl"
+                shard_dir = root / "public/data/vessels/voi_history_14d"
+                shard_dir.mkdir(parents=True)
+                manifest = shard_dir / "manifest.json"
+                manifest.write_text(json.dumps({"parts": [{"filename": expired}, {"filename": retained}]}))
+                (shard_dir / expired).write_text('{"old":true}\n')
+                (shard_dir / retained).write_text('{"recent":true}\n')
+                (root / "data").mkdir()
+                (root / "data/seed.json").write_text("{}")
+                git("add", "--all")
+                git("commit", "--quiet", "-m", "Seed a rolling runtime snapshot")
+                git("switch", "--quiet", "main")
+
+                store.restore()
+                (shard_dir / expired).unlink()
+                manifest.write_text(json.dumps({"parts": [{"filename": retained}]}))
+                git("add", "--", str(shard_dir.relative_to(root)))
+                store.ensure_no_unstaged()
+                store.publish("Drop expired VOI shard")
+
+                paths = store.tree_entries("runtime-data")
+                self.assertNotIn((shard_dir / expired).relative_to(root).as_posix(), paths)
+                self.assertIn((shard_dir / retained).relative_to(root).as_posix(), paths)
+                self.assertIn("public/downloads/manifest.json", paths)
