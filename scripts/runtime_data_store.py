@@ -131,6 +131,30 @@ def removed_runtime_shards(baseline, staged, changes):
     return removed
 
 
+
+def canonical_download_removals(baseline, changes, staged):
+    """Recognize explicitly redirected runtime-only download mirrors."""
+    from build_public_manifest import CANONICAL_VESSEL_DOWNLOADS
+    manifest = "public/downloads/manifest.json"
+    if not changes.get(manifest):
+        return {}
+    payload = json.loads(git("show", ":" + manifest).stdout)
+    removals = {}
+    for product in payload.get("products", []):
+        name = product.get("filename")
+        if name not in CANONICAL_VESSEL_DOWNLOADS or product.get("href") != "../data/vessels/" + name:
+            continue
+        mirror = "public/downloads/" + name
+        target = "public/data/vessels/" + name
+        if mirror not in baseline or (ROOT / mirror).exists():
+            continue
+        entry = changes.get(target, baseline.get(target))
+        if not entry or int(git("cat-file", "-s", entry[1]).stdout) != product.get("size_bytes"):
+            raise ValueError("Canonical download target missing or not staged: " + target)
+        removals[mirror] = (target, entry)
+    return removals
+
+
 def publish(message):
     base = os.environ.get(BASE_ENV)
     if not base:
@@ -147,13 +171,15 @@ def publish(message):
             changes[name] = new
     removed_shards = removed_runtime_shards(base_entries, staged, changes)
     changes.update(dict.fromkeys(removed_shards))
+    removed_downloads = canonical_download_removals(base_entries, changes, staged)
+    changes.update(dict.fromkeys(removed_downloads))
     if not changes:
         print("No live data changes to publish.")
     for attempt in range(1, 6):
         git("fetch", "--no-tags", "origin",
             f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
         latest = git("rev-parse", f"refs/remotes/origin/{BRANCH}").stdout.decode().strip()
-        latest_entries = tree_entries(latest) if removed_shards else {}
+        latest_entries = tree_entries(latest) if removed_shards or removed_downloads else {}
         temp_name, temp_index = tempfile.mkstemp(prefix="runtime-index-")
         os.close(temp_name)
         try:
@@ -165,6 +191,10 @@ def publish(message):
                 if entry is None:
                     if name in removed_shards and latest_entries.get(name) != base_entries[name]:
                         continue
+                    if name in removed_downloads:
+                        target, expected = removed_downloads[name]
+                        if changes.get(target, latest_entries.get(target)) != expected or latest_entries.get(name) != base_entries[name]:
+                            raise ValueError("Canonical download changed concurrently; refusing stale deletion: " + name)
                     git("update-index", "--force-remove", name, env=index_env)
                 else:
                     mode, oid = entry
