@@ -49,6 +49,8 @@ jobs:
           python scripts/test_voi_history_retention.py --public-only
 
       - name: Commit bounded history products
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
