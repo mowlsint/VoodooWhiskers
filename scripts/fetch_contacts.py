@@ -353,26 +353,69 @@ def load_russian_route_state() -> dict[str, Any]:
     return payload
 
 
-def append_russian_route_events(events: list[dict[str, Any]]) -> None:
-    if not events:
-        return
-    existing_ids: set[str] = set()
-    if RUSSIAN_PORTCALL_HISTORY_PATH.exists():
-        for line in RUSSIAN_PORTCALL_HISTORY_PATH.read_text(encoding="utf-8").splitlines():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            event_id = clean_str(event.get("event_id")) if isinstance(event, dict) else ""
-            if event_id:
-                existing_ids.add(event_id)
-    RUSSIAN_PORTCALL_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(RUSSIAN_PORTCALL_HISTORY_PATH, "a", encoding="utf-8") as handle:
-        for event in events:
-            if event["event_id"] in existing_ids:
-                continue
-            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
-            existing_ids.add(event["event_id"])
+RUSSIAN_PORTCALL_HISTORY_RETENTION_DAYS = 14
+RUSSIAN_PORTCALL_HISTORY_MAX_BYTES = 4 * 1024 * 1024
+
+
+def append_russian_route_events(events: list[dict[str, Any]], now: datetime | None = None) -> None:
+    """Keep a bounded, deduplicated event log, including on runs without new events."""
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    cutoff = now - timedelta(days=RUSSIAN_PORTCALL_HISTORY_RETENTION_DAYS)
+    path = RUSSIAN_PORTCALL_HISTORY_PATH
+    retained = {}
+    expired = invalid = duplicate = dropped_size = 0
+
+    def accept(event):
+        nonlocal expired, invalid, duplicate
+        if not isinstance(event, dict):
+            invalid += 1
+            return
+        event_id = clean_str(event.get("event_id"))
+        stamp = parse_optional_datetime(event.get("event_at"))
+        if not event_id or stamp is None or stamp > now + timedelta(days=1):
+            invalid += 1
+            return
+        if stamp < cutoff:
+            expired += 1
+            return
+        if event_id in retained:
+            duplicate += 1
+            return
+        retained[event_id] = (stamp, event)
+
+    if path.exists():
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    accept(json.loads(line))
+                except json.JSONDecodeError:
+                    invalid += 1
+    for event in events:
+        accept(event)
+
+    # Preserve the newest events first; never alter event evidence or confidence.
+    selected = []
+    total = 0
+    for stamp, event in sorted(retained.values(), key=lambda item: (item[0], item[1]["event_id"]), reverse=True):
+        encoded = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        if total + len(encoded) > RUSSIAN_PORTCALL_HISTORY_MAX_BYTES:
+            dropped_size += 1
+            continue
+        selected.append(encoded)
+        total += len(encoded)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("wb", dir=path.parent, delete=False) as handle:
+        for encoded in reversed(selected):
+            handle.write(encoded)
+        temp_name = handle.name
+    Path(temp_name).replace(path)
+    print(json.dumps({"russian_portcall_history_retention": {
+        "retention_days": RUSSIAN_PORTCALL_HISTORY_RETENTION_DAYS,
+        "max_bytes": RUSSIAN_PORTCALL_HISTORY_MAX_BYTES,
+        "retained": len(selected), "bytes": total, "expired": expired,
+        "invalid": invalid, "duplicates": duplicate, "dropped_for_size": dropped_size,
+        "complete_within_retention": dropped_size == 0 and invalid == 0
+    }}))
 
 
 def apply_russian_route_state(
@@ -606,7 +649,7 @@ def apply_russian_route_state(
         },
     })
     atomic_json_write(RUSSIAN_ROUTE_STATE_PATH, state)
-    append_russian_route_events(events)
+    append_russian_route_events(events, now=now)
     return annotated
 
 
