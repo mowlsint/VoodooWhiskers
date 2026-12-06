@@ -1,0 +1,60 @@
+name: VoodooWhiskers Storage Maintenance
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: voodoo-maritime-layers-main
+  cancel-in-progress: false
+
+jobs:
+  storage-maintenance:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Restore bounded runtime data
+        run: python scripts/runtime_data_store.py restore
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install route maintenance dependencies
+        run: pip install -r requirements-ais.txt
+
+      - name: Compact route state and event history
+        run: python scripts/storage_maintenance.py
+
+      - name: Validate and publish only bounded route products
+        run: |
+          set -euo pipefail
+          for path in data/russian_route_state.json data/russian_portcall_history.jsonl; do
+            if [ -f "$path" ]; then
+              git add -- "$path"
+            fi
+          done
+          if git diff --cached --quiet; then
+            echo "No route products to publish."
+            exit 0
+          fi
+          python scripts/repo_storage_guard.py
+          python scripts/runtime_data_store.py publish "Daily bounded route storage maintenance"
+
+      - name: Report storage status
+        if: always()
+        run: python scripts/storage_maintenance.py --report-only
