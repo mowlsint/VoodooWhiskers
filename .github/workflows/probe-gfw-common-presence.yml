@@ -64,6 +64,8 @@ jobs:
           python -c 'import json; from pathlib import Path; p=json.loads(Path("data/gfw_context_status_latest.json").read_text()); assert p["historical"] is True'
 
       - name: Commit derived products
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
