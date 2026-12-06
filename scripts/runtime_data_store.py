@@ -53,6 +53,41 @@ def tree_entries(revision):
     return result
 
 
+
+def suppress_deleted_runtime_files(base):
+    """Do not resurrect expired shards or redirected mirrors from main.
+
+    Other main-only files may be curated inputs or newly introduced seeds;
+    do not remove them merely because they are absent from runtime-data.
+    """
+    from build_public_manifest import CANONICAL_VESSEL_DOWNLOADS
+    baseline = tree_entries(base)
+    source = tree_entries("HEAD")
+    redirected = set()
+    manifest = "public/downloads/manifest.json"
+    if manifest in baseline:
+        payload = json.loads(git("show", base + ":" + manifest).stdout)
+        for product in payload.get("products", []):
+            name = product.get("filename")
+            if (name in CANONICAL_VESSEL_DOWNLOADS
+                    and product.get("href") == "../data/vessels/" + name
+                    and "public/data/vessels/" + name in baseline):
+                redirected.add("public/downloads/" + name)
+    removed = []
+    for name in sorted(source.keys() - baseline.keys()):
+        parent, _, filename = name.rpartition("/")
+        rolling = parent in ROLLING_SHARDS and fnmatchcase(filename, ROLLING_SHARDS[parent])
+        # Only trust runtime absence for a rolling family with an existing manifest.
+        if not (name in redirected or (rolling and parent + "/manifest.json" in baseline)):
+            continue
+        path = ROOT / name
+        if path.is_file() or path.is_symlink():
+            path.unlink()
+            removed.append(name)
+    print(f"Suppressed {len(removed)} obsolete source-checkout data file(s).")
+    return removed
+
+
 def restore():
     git("fetch", "--no-tags", "origin",
         f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
@@ -61,6 +96,7 @@ def restore():
     git("checkout", base, "--", *paths)
     # Keep main's index clean. Workflows stage only their declared outputs.
     git("reset", "--quiet", "HEAD", "--", *paths)
+    suppress_deleted_runtime_files(base)
     set_base(base)
     print(f"Restored live data snapshot {base[:12]} from {BRANCH}.")
 
