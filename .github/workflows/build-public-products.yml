@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: voodoo-public-products-main
+  group: voodoo-maritime-layers-main
   cancel-in-progress: false
 
 jobs:
@@ -184,7 +184,10 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public
+          git add -A -- public/data public/downloads
+          for path in data/gfw_presence_cells_latest.json data/gfw_events_latest.json; do
+            [ ! -f "$path" ] || git add -- "$path"
+          done
           if git diff --cached --quiet; then
             echo "No public product changes to commit."
             exit 0
