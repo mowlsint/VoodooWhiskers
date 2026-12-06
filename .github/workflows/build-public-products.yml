@@ -142,7 +142,10 @@ jobs:
                   raise SystemExit(f'invalid download href: {href!r}')
               target = (download_manifest_path.parent / href).resolve()
               root = download_manifest_path.parent.resolve()
-              if target.parent != root:
+              canonical = (Path('public/data/vessels').resolve() / str(product.get('filename', '')))
+              allowed = {'gfw_presence_cells_latest.json', 'gfw_events_latest.json', 'ais_contacts_latest.json', 'ais_contacts_latest.geojson'}
+              is_canonical = product.get('filename') in allowed and href == '../data/vessels/' + product['filename'] and target == canonical
+              if target.parent != root and not is_canonical:
                   raise SystemExit(f'download href escapes directory: {href}')
               if not target.exists() or target.stat().st_size == 0:
                   raise SystemExit(f'broken download href: {href} -> {target}')
@@ -175,6 +178,8 @@ jobs:
           fi
 
       - name: Commit public products
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
