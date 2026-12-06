@@ -418,6 +418,66 @@ def append_russian_route_events(events: list[dict[str, Any]], now: datetime | No
     }}))
 
 
+
+RUSSIAN_ROUTE_STATE_MAX_BYTES = 8 * 1024 * 1024
+
+
+def bound_russian_route_state(state: dict[str, Any], now: datetime,
+                              max_bytes: int = RUSSIAN_ROUTE_STATE_MAX_BYTES) -> dict[str, Any]:
+    """Retain relevant route evidence intact; shed neutral state before active state."""
+    cutoff = now - timedelta(days=RUSSIAN_ROUTE_STATE_RETENTION_DAYS)
+    original = state["vessels"]
+    result = {**state, "vessels": {}}
+    kept = result["vessels"]
+    neutral = []
+    expired = 0
+
+    def encoded(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    def active(entry):
+        return bool(entry.get("to_russia_declared")) or any(
+            (parse_optional_datetime(entry.get(field)) or datetime.min.replace(tzinfo=timezone.utc)) >= now
+            for field in ("recent_confirmed_until", "recent_unconfirmed_until")
+        )
+
+    for key, entry in original.items():
+        updated = parse_optional_datetime(entry.get("updated_at"))
+        if active(entry):
+            # Preserve the existing expiry for old declarations, but never drop
+            # an unexpired confirmed/unconfirmed window because of storage pressure.
+            window_active = any(
+                (parse_optional_datetime(entry.get(field)) or datetime.min.replace(tzinfo=timezone.utc)) >= now
+                for field in ("recent_confirmed_until", "recent_unconfirmed_until")
+            )
+            if window_active or updated is None or updated >= cutoff:
+                kept[key] = entry
+            else:
+                expired += 1
+        elif updated is None or updated >= cutoff:
+            neutral.append((updated or now, key, entry))
+        else:
+            expired += 1
+
+    total = len(encoded(result)) + 1
+    if total > max_bytes:
+        raise ValueError("Active Russian route evidence exceeds storage budget; refusing silent evidence loss")
+    protected = len(kept)
+    dropped = 0
+    for _, key, entry in sorted(neutral, key=lambda item: (item[0], item[1]), reverse=True):
+        extra = len(encoded(key)) + 1 + len(encoded(entry)) + bool(kept)
+        if total + extra > max_bytes:
+            dropped += 1
+            continue
+        kept[key] = entry
+        total += extra
+    print(json.dumps({"russian_route_state_retention": {
+        "max_bytes": max_bytes, "bytes": total, "protected": protected,
+        "retained": len(kept), "expired": expired, "neutral_dropped_for_size": dropped
+    }}))
+    return result
+
+
 def apply_russian_route_state(
     contacts: list[dict[str, Any]],
     ru_codes: set[str],
@@ -632,12 +692,6 @@ def apply_russian_route_state(
             aliases[alias] = state_key
         annotated.append(contact)
 
-    retention_cutoff = now - timedelta(days=RUSSIAN_ROUTE_STATE_RETENTION_DAYS)
-    state["vessels"] = {
-        key: entry
-        for key, entry in vessels.items()
-        if (parse_optional_datetime(entry.get("updated_at")) or now) >= retention_cutoff
-    }
     state.update({
         "schema_version": "2.0.0",
         "updated_at": now_iso,
@@ -648,6 +702,7 @@ def apply_russian_route_state(
             "recent_russian_portcall_confirmed_10d": "Explicit observed port field or later manual evidence; 10-day confirmed context.",
         },
     })
+    state = bound_russian_route_state(state, now)
     atomic_json_write(RUSSIAN_ROUTE_STATE_PATH, state)
     append_russian_route_events(events, now=now)
     return annotated
