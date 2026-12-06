@@ -453,6 +453,8 @@
     try{
       const manifestUrl = new URL(paths.downloads, window.location.href);
       const downloadDirectory = new URL(".", manifestUrl).href;
+      const canonicalDirectory = new URL("../data/vessels/", manifestUrl).href;
+      const canonicalDownloads = new Set(["gfw_presence_cells_latest.json","gfw_events_latest.json","ais_contacts_latest.json","ais_contacts_latest.geojson"]);
       const manifest = await fetchJson(manifestUrl.href);
       const root = $("downloadLinks");
       root.innerHTML = "";
@@ -460,7 +462,9 @@
         const href = String(product.href || "").trim();
         if (!href) continue;
         const productUrl = new URL(href, manifestUrl);
-        if (!productUrl.href.startsWith(downloadDirectory)) continue;
+        const filename = String(product.filename || "");
+        const canonical = canonicalDownloads.has(filename) && href === "../data/vessels/" + filename && productUrl.href === canonicalDirectory + filename;
+        if (!productUrl.href.startsWith(downloadDirectory) && !canonical) continue;
         const a = document.createElement("a");
         a.href = liveDataUrl(productUrl.href);
         a.dataset.filename = product.filename || productUrl.pathname.split("/").pop();

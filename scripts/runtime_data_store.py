@@ -53,6 +53,41 @@ def tree_entries(revision):
     return result
 
 
+
+def suppress_deleted_runtime_files(base):
+    """Do not resurrect expired shards or redirected mirrors from main.
+
+    Other main-only files may be curated inputs or newly introduced seeds;
+    do not remove them merely because they are absent from runtime-data.
+    """
+    from build_public_manifest import CANONICAL_VESSEL_DOWNLOADS
+    baseline = tree_entries(base)
+    source = tree_entries("HEAD")
+    redirected = set()
+    manifest = "public/downloads/manifest.json"
+    if manifest in baseline:
+        payload = json.loads(git("show", base + ":" + manifest).stdout)
+        for product in payload.get("products", []):
+            name = product.get("filename")
+            if (name in CANONICAL_VESSEL_DOWNLOADS
+                    and product.get("href") == "../data/vessels/" + name
+                    and "public/data/vessels/" + name in baseline):
+                redirected.add("public/downloads/" + name)
+    removed = []
+    for name in sorted(source.keys() - baseline.keys()):
+        parent, _, filename = name.rpartition("/")
+        rolling = parent in ROLLING_SHARDS and fnmatchcase(filename, ROLLING_SHARDS[parent])
+        # Only trust runtime absence for a rolling family with an existing manifest.
+        if not (name in redirected or (rolling and parent + "/manifest.json" in baseline)):
+            continue
+        path = ROOT / name
+        if path.is_file() or path.is_symlink():
+            path.unlink()
+            removed.append(name)
+    print(f"Suppressed {len(removed)} obsolete source-checkout data file(s).")
+    return removed
+
+
 def restore():
     git("fetch", "--no-tags", "origin",
         f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
@@ -61,6 +96,7 @@ def restore():
     git("checkout", base, "--", *paths)
     # Keep main's index clean. Workflows stage only their declared outputs.
     git("reset", "--quiet", "HEAD", "--", *paths)
+    suppress_deleted_runtime_files(base)
     set_base(base)
     print(f"Restored live data snapshot {base[:12]} from {BRANCH}.")
 
@@ -131,6 +167,30 @@ def removed_runtime_shards(baseline, staged, changes):
     return removed
 
 
+
+def canonical_download_removals(baseline, changes, staged):
+    """Recognize explicitly redirected runtime-only download mirrors."""
+    from build_public_manifest import CANONICAL_VESSEL_DOWNLOADS
+    manifest = "public/downloads/manifest.json"
+    if not changes.get(manifest):
+        return {}
+    payload = json.loads(git("show", ":" + manifest).stdout)
+    removals = {}
+    for product in payload.get("products", []):
+        name = product.get("filename")
+        if name not in CANONICAL_VESSEL_DOWNLOADS or product.get("href") != "../data/vessels/" + name:
+            continue
+        mirror = "public/downloads/" + name
+        target = "public/data/vessels/" + name
+        if mirror not in baseline or (ROOT / mirror).exists():
+            continue
+        entry = changes.get(target, baseline.get(target))
+        if not entry or int(git("cat-file", "-s", entry[1]).stdout) != product.get("size_bytes"):
+            raise ValueError("Canonical download target missing or not staged: " + target)
+        removals[mirror] = (target, entry)
+    return removals
+
+
 def publish(message):
     base = os.environ.get(BASE_ENV)
     if not base:
@@ -147,13 +207,15 @@ def publish(message):
             changes[name] = new
     removed_shards = removed_runtime_shards(base_entries, staged, changes)
     changes.update(dict.fromkeys(removed_shards))
+    removed_downloads = canonical_download_removals(base_entries, changes, staged)
+    changes.update(dict.fromkeys(removed_downloads))
     if not changes:
         print("No live data changes to publish.")
     for attempt in range(1, 6):
         git("fetch", "--no-tags", "origin",
             f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
         latest = git("rev-parse", f"refs/remotes/origin/{BRANCH}").stdout.decode().strip()
-        latest_entries = tree_entries(latest) if removed_shards else {}
+        latest_entries = tree_entries(latest) if removed_shards or removed_downloads else {}
         temp_name, temp_index = tempfile.mkstemp(prefix="runtime-index-")
         os.close(temp_name)
         try:
@@ -165,6 +227,10 @@ def publish(message):
                 if entry is None:
                     if name in removed_shards and latest_entries.get(name) != base_entries[name]:
                         continue
+                    if name in removed_downloads:
+                        target, expected = removed_downloads[name]
+                        if changes.get(target, latest_entries.get(target)) != expected or latest_entries.get(name) != base_entries[name]:
+                            raise ValueError("Canonical download changed concurrently; refusing stale deletion: " + name)
                     git("update-index", "--force-remove", name, env=index_env)
                 else:
                     mode, oid = entry

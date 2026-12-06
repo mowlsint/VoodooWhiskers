@@ -111,6 +111,7 @@ jobs:
 
       - name: Commit updated outputs
         env:
+          GH_TOKEN: ${{ github.token }}
           NTFY_ENABLED: ${{ secrets.NTFY_ENABLED }}
           NTFY_URL: ${{ secrets.NTFY_URL }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
@@ -174,6 +175,7 @@ jobs:
             [ -e "$f" ] && git add "$f"
           done
 
+          git add -A -- public/downloads
           if git diff --cached --quiet; then
             echo "No regional AIS/layer changes to commit."
             exit 0

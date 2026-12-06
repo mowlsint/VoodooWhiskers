@@ -13,6 +13,9 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = ROOT / "public"
 
+# Only byte-identical, explicitly approved map/download mirrors are consolidated.
+CANONICAL_VESSEL_DOWNLOADS = frozenset(["gfw_presence_cells_latest.json","gfw_events_latest.json","ais_contacts_latest.json","ais_contacts_latest.geojson"])
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -72,7 +75,14 @@ def main() -> int:
         ("infrastructure_watch_latest.geojson", "Infrastructure Watch — GeoJSON", "infrastructure", "Map-ready event points for GIS and Leaflet."),
     ]
     for filename, label, group, description in specs:
-        entry = file_entry(PUBLIC / "downloads" / filename, f"./{filename}", label, group, description)
+        download = PUBLIC / "downloads" / filename
+        canonical = PUBLIC / "data" / "vessels" / filename
+        if filename in CANONICAL_VESSEL_DOWNLOADS and canonical.is_file() and (not download.exists() or (download.stat().st_size == canonical.stat().st_size and download.read_bytes() == canonical.read_bytes())):
+            entry = file_entry(canonical, f"../data/vessels/{filename}", label, group, description)
+            if download.exists():
+                download.unlink()
+        else:
+            entry = file_entry(download, f"./{filename}", label, group, description)
         if entry:
             products.append(entry)
     manifest = {

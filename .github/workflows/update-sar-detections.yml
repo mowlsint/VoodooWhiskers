@@ -151,6 +151,8 @@ jobs:
           PY
 
       - name: Commit derived GFW, common snapshot and manifest products
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -186,6 +188,7 @@ jobs:
             [ -e "$file" ] && git add "$file"
           done
 
+          git add -A -- public/downloads
           if git diff --cached --quiet; then
             echo "No GFW/common snapshot changes to commit."
             exit 0

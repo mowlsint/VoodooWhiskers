@@ -45,9 +45,12 @@ Path('data/ais_contacts_fintraffic_latest.json').write_text(json.dumps({'generat
     assert pack['products']
     for product in pack['products']:
         href=product['href'];target=(manifest.parent/href).resolve()
-        assert '://' not in href and not href.startswith('/') and target.parent==manifest.parent.resolve()
+        assert '://' not in href and not href.startswith('/') and target.parent in {manifest.parent.resolve(), (root/'public/data/vessels').resolve()}
         assert target.exists() and target.stat().st_size==product['size_bytes']>0
         if target.suffix in ('.json','.geojson'):json.loads(target.read_text())
+    assert not (root/'public/downloads/ais_contacts_latest.json').exists()
+    assert not (root/'public/downloads/ais_contacts_latest.geojson').exists()
+    assert any(p['href']=='../data/vessels/ais_contacts_latest.json' for p in pack['products'])
     public=json.loads((root/'public/data/vessels/ais_contacts_latest.json').read_text())
     assert len(public['contacts'])==1
     contact=public['contacts'][0]

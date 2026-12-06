@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: voodoo-public-products-main
+  group: voodoo-maritime-layers-main
   cancel-in-progress: false
 
 jobs:
@@ -49,17 +49,16 @@ jobs:
           python scripts/test_voi_history_retention.py --public-only
 
       - name: Commit bounded history products
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add \
-            public/data/vessels/voi_history_14d.jsonl \
-            public/data/vessels/voi_history_14d \
-            public/data/vessels/manifest.json \
-            public/data/analysis \
-            public/downloads \
-            public/data/manifest.json
+          git add -A -- public/data/vessels public/data/analysis public/downloads public/data/manifest.json
+          for path in data/gfw_presence_cells_latest.json data/gfw_events_latest.json; do
+            [ ! -f "$path" ] || git add -- "$path"
+          done
           if git diff --cached --quiet; then
             echo "No bounded-history changes to commit."
             exit 0

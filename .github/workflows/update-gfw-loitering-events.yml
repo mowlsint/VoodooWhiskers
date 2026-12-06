@@ -96,6 +96,9 @@ jobs:
           for file in "${files[@]}"; do
             [ -e "$file" ] && git add "$file"
           done
+          # The shared builder also refreshes AIS and presence products referenced by the manifest.
+          git add -A -- public/data/vessels public/downloads
+          if [ -f data/gfw_presence_cells_latest.json ]; then git add -- data/gfw_presence_cells_latest.json; fi
           # Stage new and removed shard parts; never leave stale parts in runtime-data.
           if [ -d public/data/vessels/gfw_events_14d ]; then
             git add -A -- public/data/vessels/gfw_events_14d

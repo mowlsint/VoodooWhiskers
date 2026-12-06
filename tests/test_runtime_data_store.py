@@ -58,6 +58,43 @@ class RuntimeDataRestoreTests(unittest.TestCase):
         self.assertEqual(git("diff", "--cached", "--name-only").stdout, b"")
         store.ensure_no_unstaged()
 
+    def test_restore_suppresses_deleted_shards_and_redirected_mirrors_only(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ):
+            root = Path(directory)
+            with patch.object(store, "ROOT", root), patch.object(store, "BRANCH", "runtime-data"):
+                git = store.git
+                git("init", "--quiet", "-b", "runtime-data")
+                git("config", "user.name", "Local test")
+                git("config", "user.email", "test@example.invalid")
+                def write(name, value):
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(value, encoding="utf-8")
+                shard = "data/voi_history_14d/voi-history-2026-11-10-part-001.jsonl"
+                mirror = "public/downloads/ais_contacts_latest.json"
+                target = "public/data/vessels/ais_contacts_latest.json"
+                write("data/voi_history_14d/manifest.json", '{"parts":[]}')
+                write(target, '{}')
+                write("public/downloads/manifest.json", json.dumps({"products": [{
+                    "filename": "ais_contacts_latest.json",
+                    "href": "../data/vessels/ais_contacts_latest.json", "size_bytes": 2
+                }]}))
+                git("add", "--all")
+                git("commit", "--quiet", "-m", "Bounded runtime")
+                git("remote", "add", "origin", str(root))
+                git("switch", "--quiet", "-c", "main")
+                write(shard, '{}')
+                write(mirror, '{}')
+                write("data/new_curated_input.csv", "id,value")
+                git("add", "--all")
+                git("commit", "--quiet", "-m", "Source contains old mirrors")
+                store.restore()
+                self.assertFalse((root / shard).exists())
+                self.assertFalse((root / mirror).exists())
+                self.assertTrue((root / target).exists())
+                self.assertTrue((root / "data/new_curated_input.csv").exists())
+                self.assertEqual(git("diff", "--cached", "--name-only").stdout, b"")
+
     def test_publish_removes_expired_shards_absent_from_main(self):
         with TemporaryDirectory() as directory, patch.dict(os.environ):
             root = Path(directory)

@@ -1,0 +1,28 @@
+name: Storage regression validation
+on:
+  push:
+    branches:
+      - fix/bounded-route-history-20261206
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - 'tests/**'
+      - '.github/workflows/**'
+      - 'public/assets/**'
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: pip install -r requirements-ais.txt pytest
+      - run: python -m pytest -q tests/test_route_storage_retention.py tests/test_runtime_data_store.py tests/test_russia_voyage.py tests/test_storage_optimization.py tests/test_repo_storage_guard.py tests/test_ais_public_pipeline.py tests/test_maritime_publish_workflow.py tests/test_gfw_event_shards.py
+      - run: node --check public/assets/infrastructure-watch.js && node --test tests/test_vessel_categories.cjs tests/test_gfw_event_shards.cjs
