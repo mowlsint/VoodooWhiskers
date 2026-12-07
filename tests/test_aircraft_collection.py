@@ -37,7 +37,12 @@ class CollectionTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for name in C.INPUTS + ['scripts/publish_special_aircraft.py', 'scripts/runtime_data_store.py', 'config/storage_policy.json']:
+        for name in C.INPUTS + [
+            'scripts/publish_special_aircraft.py',
+            'scripts/runtime_data_store.py',
+            'scripts/build_public_manifest.py',
+            'config/storage_policy.json',
+        ]:
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
