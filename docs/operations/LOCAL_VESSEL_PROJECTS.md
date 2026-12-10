@@ -26,7 +26,7 @@ The dashboard treats imports as analyst-supplied material. It validates structur
 
 ### CSV
 
-Comma, semicolon and tab separators, UTF-8 BOMs, quoted fields and an introductory header section of up to 24 rows are supported. Latitude and longitude headers are required. Supported names include `lat`/`latitude`/`Breite`, `lon`/`longitude`/`Länge`, `timestamp`/`datetime`/`time`/`observed_at`/`last_seen_utc`, `MMSI`, `IMO`, `Callsign`/`Rufzeichen` and `name`/`Ship Name`/`Vessel Name`. Separate `date` and `time` columns are accepted. Decimal commas work with semicolon/tab CSV files.
+Comma, semicolon and tab separators, UTF-8 BOMs, quoted fields and an introductory header section of up to 24 rows are supported. Flat position CSVs require latitude and longitude headers. Supported names include `lat`/`latitude`/`Breite`, `lon`/`longitude`/`Länge`, `timestamp`/`datetime`/`time`/`observed_at`/`last_seen_utc`, `MMSI`, `IMO`, `Callsign`/`Rufzeichen` and `name`/`Ship Name`/`Vessel Name`. Separate `date` and `time` columns are accepted. Decimal commas work with semicolon/tab CSV files.
 
 ```csv
 mmsi,imo,name,latitude,longitude,timestamp
@@ -36,9 +36,11 @@ mmsi,imo,name,latitude,longitude,timestamp
 
 Use ISO date/time with `Z` or an explicit offset. Unix seconds/milliseconds are also recognized. A header explicitly containing `UTC`, or the checked **Timestamps without a timezone are UTC** option, allows timezone-free ISO timestamps to be read as UTC. Otherwise such rows are rejected rather than assigned an invented timezone. Ambiguous day/month formats are rejected. Optional fallback identity fields fill missing values; they do not overwrite identifiers already present in the file. A name without MMSI, valid IMO or callsign is insufficient.
 
+CSV exports with `__geometry` and `__properties` columns use the embedded GeoJSON geometry and properties. This preserves route lines and point timestamps, including exports that use a separate `NAME` field for the vessel name and an ISO date/time in `name` for the position.
+
 ### KML
 
-- Timestamped `Point` Placemarks are supported with `TimeStamp/when` or time in `ExtendedData`.
+- Timestamped `Point` Placemarks can carry their observation time in `TimeStamp/when`, `ExtendedData` or an ISO date/time in the Placemark's `name`. The date and timezone validation also applies to these labels.
 - `gx:Track` pairs each `when` with its corresponding `gx:coord`; mismatched lengths are rejected.
 - `ExtendedData/Data` and `SimpleData` can supply the same identity fields as CSV. Otherwise use the optional identity inputs.
 - A `LineString` without per-point times is shown as a dashed **undated route**, including routes without vessel identifiers. Use **Show undated routes separately** to toggle these lines. Time-scoped vessel search uses timestamped observations.
@@ -46,7 +48,7 @@ Use ISO date/time with `Z` or an explicit offset. Unix seconds/milliseconds are 
 
 ### GeoJSON and JSON
 
-- GeoJSON supports `Point`, `LineString` and `MultiLineString` as geometries, features or members of a `FeatureCollection`. Points get their time and optional vessel identifiers from their properties.
+- GeoJSON supports `Point`, `LineString` and `MultiLineString` as geometries, features or members of a `FeatureCollection`. Points get their time and optional vessel identifiers from their properties. An ISO date/time in `name` is used when a dedicated time property is absent.
 - For lines, a `coordTimes`, `coord_times` or `timestamps` array assigns one time per coordinate. A `MultiLineString` uses one timestamp array per line. Lines without a timestamp array are undated.
 - JSON accepts single position records, arrays of records and objects with a `points`, `positions`, `observations`, `contacts` or `items` array. Position records accept the CSV aliases for coordinates, time and vessel identifiers, or a `coordinates` pair in longitude/latitude order. An array named `points` or `positions` also defines a track for positions without vessel identifiers. Anonymous points in other collections remain separate.
 - A JSON array of longitude/latitude pairs, or a `coordinates`, `points` or `positions` object field containing those pairs, is imported as a route. Objects can supply per-point timestamps using the same fields as GeoJSON lines.

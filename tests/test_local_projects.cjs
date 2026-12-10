@@ -11,6 +11,27 @@ test('CSV headers, UTF-8 BOM, semicolon decimal commas and quoted names',()=>{
 test('CSV tab separator, separate date/time and fallback identity',()=>{
  const p=C.parseCSV('lat\tlon\tdate\ttime\n55\t10\t2026-11-16\t11:00:00\n',{defaults:{mmsi:'273123456',name:'Ship'},assumeUTC:true});assert.equal(p.observations.length,1);assert.equal(p.observations[0].name,'Ship');
 });
+test('CSV with embedded geometry preserves timestamp labels, vessel names and source lines',()=>{
+ const quote=value=>'"'+JSON.stringify(value).replaceAll('"','""')+'"';
+ const fields={NAME:'Example ship',MMSI:'273123456'};
+ const seen='2026-11-16T11:00:00Z';
+ const point=quote({type:'Point',coordinates:[10,55]});
+ const line=quote({type:'LineString',coordinates:[[10,55],[10.1,55]]});
+ const csv=[
+  '__geometry;__properties;longitude;latitude;name;NAME',
+  [point,quote({name:seen,...fields}),10,55,seen,fields.NAME].join(';'),
+  [line,quote(fields),'','','',fields.NAME].join(';'),
+  ['bad geometry',quote(fields),'','','',fields.NAME].join(';')
+ ].join('\n');
+ const parsed=C.parseCSV(csv);
+ assert.equal(parsed.observations.length,1);
+ assert.equal(parsed.observations[0].name,fields.NAME);
+ assert.equal(parsed.observations[0].observed_at,'2026-11-16T11:00:00.000Z');
+ assert.equal(parsed.routes.length,1);
+ assert.equal(parsed.routes[0].coordinates.length,2);
+ assert.equal(parsed.rejected,1);
+ assert.match(parsed.issues[0],/Row 4: Invalid embedded/);
+});
 test('invalid identities, ambiguous dates, impossible coordinates and bad quotes are rejected',()=>{
  const head='mmsi,name,latitude,longitude,timestamp\n';
  for(const row of ['bad,Ship,55,10,2026-11-16T11:00:00Z',',Ship,55,10,2026-11-16T11:00:00Z','273123456,Ship,91,10,2026-11-16T11:00:00Z','273123456,Ship,55,10,2026-11-16 11:00:00','273123456,Ship,55,10,2026-02-30T11:00:00Z'])assert.equal(C.parseCSV(head+row).rejected,1);
@@ -38,6 +59,19 @@ test('GeoJSON accepts undated lines and date properties, and rejects invalid obs
  assert.match(parsed.issues[2],/matching lengths/);
  const saved=C.addImport(C.newProject(),parsed,'export.geojson','geojson');
  assert.deepEqual(C.loadProject(C.serialize(saved)),saved);
+});
+test('GeoJSON position labels respect explicit time fields and normal timezone validation',()=>{
+ const observedAt=point().observed_at;
+ const json=properties=>JSON.stringify({type:'Feature',geometry:{type:'Point',coordinates:[10,55]},properties});
+ const fields={NAME:'Example ship',MMSI:'273123456'};
+ const label=json({name:'2026-11-16T12:00:00+01:00',...fields});
+ assert.equal(C.parseTrackJSON(label).observations[0].observed_at,observedAt);
+ assert.equal(C.parseTrackJSON(label).observations[0].name,fields.NAME);
+ const explicit=json({name:'2026-11-16T03:00:00Z',observed_at:observedAt,...fields});
+ assert.equal(C.parseTrackJSON(explicit).observations[0].observed_at,observedAt);
+ const unqualified=json({name:'2026-11-16T11:00:00',...fields});
+ assert.match(C.parseTrackJSON(unqualified).issues[0],/needs a UTC offset/);
+ assert.equal(C.parseTrackJSON(unqualified,{assumeUTC:true}).observations[0].observed_at,observedAt);
 });
 test('named JSON position sequences and dated GeoJSON lines remain separate local tracks',()=>{
  const times=[point(2).observed_at,point(1).observed_at],coordinates=[[10,55],[10.1,55]];

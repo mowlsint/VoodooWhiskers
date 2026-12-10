@@ -143,6 +143,17 @@ test('KML parser accepts timestamped Points, gx:Track and separate undated route
  assert.notEqual(standalone.observations[1].local_track,undefined);
  assert.equal(standalone.routes.length,1);
 });
+test('KML parser reads the Placemark name as a timestamp and keeps the ExtendedData vessel name',async t=>{
+ const b=await boot(t),C=b.w.LocalProjectCore;
+ const time='2026-11-16T11:00:00Z';
+ const placemark=(label,timestamp='')=>`<Placemark><name>${label}</name>${timestamp}<ExtendedData><Data name="NAME"><value>Example ship</value></Data><Data name="MMSI"><value>273123456</value></Data></ExtendedData><Point><coordinates>10,55</coordinates></Point></Placemark>`;
+ const kml=`<kml>${placemark(time)}${placemark('2026-11-16T11:30:00','<TimeStamp><when>'+time+'</when></TimeStamp>')}${placemark('2026-11-16T11:30:00')}</kml>`;
+ const parsed=C.parseKML(kml);
+ assert.equal(parsed.observations.length,2);
+ assert.ok(parsed.observations.every(p=>p.name==='Example ship'&&p.observed_at==='2026-11-16T11:00:00.000Z'));
+ assert.equal(parsed.rejected,1);
+ assert.match(parsed.issues[0],/needs a UTC offset/);
+});
 test('local file controls add an identifier-free KML line, GeoJSON route and dated JSON positions offline',async t=>{
  const b=await boot(t,{offline:true});
  const time=new Date(b.now-3600000).toISOString();

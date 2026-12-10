@@ -23,6 +23,10 @@
     const day=s.slice(0,10),d=new Date(day+'T00:00:00Z');if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==day)throw Error('Invalid calendar date');
     return new Date(ms).toISOString();
   }
+  function timestampInLabel(value){
+    const label=typeof value==='string'?value.trim():'';
+    return /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?$/i.test(label)?label:'';
+  }
   function number(value){
     if(typeof value==='number'&&Number.isFinite(value))return value;
     if(typeof value!=='string')throw Error('Invalid coordinate');
@@ -65,18 +69,24 @@
     }
     if(quoted)throw Error('Unclosed CSV quote');push();if(row.some(Boolean))rows.push(row);return rows;
   }
+  const hasGeometryColumns=columns=>columns.includes('__geometry')&&columns.includes('__properties');
   function parseCSV(text,{defaults={},assumeUTC=false}={}){
     if(text.length>MAX_FILE)throw Error('CSV exceeds 10 MiB');text=text.replace(/^\uFEFF/,'');
-    let rows,header,index;
+    let rows,index;
     for(const separator of [',',';','\t']){
       let candidate;try{candidate=csvRows(text,separator);}catch(e){if(separator===','&&text.includes(',')&&!text.includes(';')&&!text.includes('\t'))throw e;continue;}
-      const at=candidate.slice(0,25).findIndex(row=>row.map(canonical).includes('latitude')&&row.map(canonical).includes('longitude'));
-      if(at>=0){rows=candidate;header=rows[at].map(canonical);index=at;break;}
+      const at=candidate.slice(0,25).findIndex(row=>{
+        const keys=row.map(canonical);
+        return hasGeometryColumns(row)||(keys.includes('latitude')&&keys.includes('longitude'));
+      });
+      if(at>=0){rows=candidate;index=at;break;}
     }
-    if(!rows)throw Error('CSV needs latitude and longitude columns (comma, semicolon or tab separated)');
+    if(!rows)throw Error('CSV needs latitude and longitude columns or embedded geometry and properties');
+    const columns=rows[index],header=columns.map(canonical);
+    const utc=assumeUTC||columns.some(v=>canonical(v)==='observed_at'&&/utc/i.test(v));
+    if(hasGeometryColumns(columns))return parseGeometryCSV(rows,index,{defaults,assumeUTC:utc});
     const known=header.filter(Boolean);if(new Set(known).size!==known.length)throw Error('Ambiguous duplicate CSV columns');
     const observations=[],issues=[];let rejected=0;
-    const utc=assumeUTC||rows[index].some(v=>canonical(v)==='observed_at'&&/utc/i.test(v));
     for(let i=index+1;i<rows.length;i++){
       try{
         if(rows[i].length!==header.length)throw Error('Column count differs from header');
@@ -85,7 +95,27 @@
         observations.push(observation(item,defaults,utc));
       }catch(e){rejected++;if(issues.length<10)issues.push(`Row ${i+1}: ${e.message}`);}
     }
-    return {observations,routes:[],rejected,issues,columns:rows[index]};
+    return {observations,routes:[],rejected,issues,columns};
+  }
+  function parseGeometryCSV(rows,index,options){
+    const columns=rows[index];
+    const shapeColumn=columns.indexOf('__geometry'),propertiesColumn=columns.indexOf('__properties');
+    if(shapeColumn!==columns.lastIndexOf('__geometry')||propertiesColumn!==columns.lastIndexOf('__properties'))throw Error('Ambiguous embedded geometry or properties columns');
+    const {result,reject,geometry}=trackGeometryReader('CSV',options);
+    for(let i=index+1;i<rows.length;i++){
+      const row=rows[i],label=`Row ${i+1}`;
+      if(row.length!==columns.length){reject(label,'Column count differs from header');continue;}
+      let shape,properties;
+      try{
+        shape=JSON.parse(row[shapeColumn]);
+        properties=JSON.parse(row[propertiesColumn]||'{}');
+      }catch{
+        reject(label,'Invalid embedded geometry or properties JSON');
+        continue;
+      }
+      geometry(shape,properties,label);
+    }
+    return {...result,columns};
   }
   function routeCoordinates(coords){
     if(!Array.isArray(coords)||coords.length<2)throw Error('Route needs at least two coordinates');
@@ -100,19 +130,22 @@
   function trackCollector(format){
     const result={observations:[],routes:[],rejected:0,issues:[]};
     let vertices=0;
+    function reject(label,message){
+      result.rejected++;
+      if(result.issues.length<10)result.issues.push(`${label}: ${message}`);
+    }
     function add(label,read){
       let item;
       try{item=read();}
       catch(error){
-        result.rejected++;
-        if(result.issues.length<10)result.issues.push(`${label}: ${error.message}`);
+        reject(label,error.message);
         return;
       }
       if(Array.isArray(item))result.observations.push(...item);
       else {result.routes.push(item);vertices+=item.coordinates.length;}
       if(result.observations.length+vertices>MAX_POINTS)throw Error(`${format} exceeds the point limit`);
     }
-    return {result,add};
+    return {result,add,reject};
   }
   const elements=(node,name)=>Array.from(node.getElementsByTagName('*')).filter(n=>n.localName===name);
   function parseKML(text,{defaults={},assumeUTC=false,Parser=globalThis.DOMParser}={}){
@@ -125,11 +158,14 @@
     const {result,add}=trackCollector('KML');
     let localTrack=0;
     for(const placemark of elements(doc,'Placemark')){
-      const meta={name:elements(placemark,'name')[0]?.textContent||''};
+      const placemarkName=elements(placemark,'name')[0]?.textContent||'';
+      const labelTime=timestampInLabel(placemarkName);
+      const meta={name:labelTime?'':placemarkName};
       for(const n of [...elements(placemark,'Data'),...elements(placemark,'SimpleData')]){
         const key=canonical(n.getAttribute('name'));if(key)meta[key]=n.localName==='Data'?(elements(n,'value')[0]?.textContent||''):n.textContent;
       }
-      const when=elements(placemark,'TimeStamp')[0];if(when&&!meta.observed_at)meta.observed_at=elements(when,'when')[0]?.textContent;
+      const when=elements(placemark,'TimeStamp')[0];
+      if(!clean(meta.observed_at))meta.observed_at=(when&&elements(when,'when')[0]?.textContent?.trim())||labelTime;
       const label=clean(meta.name)||'Placemark';
       for(const track of elements(placemark,'Track')){
         const group=localTrack++;
@@ -160,40 +196,38 @@
   }
   function jsonTrackRow(value){
     if(!value||typeof value!=='object'||Array.isArray(value))return {};
-    const row={};
-    for(const [fieldName,fieldValue] of Object.entries(value??{})){
+    const row={},labelTime=timestampInLabel(value.name);
+    for(const [fieldName,fieldValue] of Object.entries(value)){
+      if(fieldName==='name'&&labelTime)continue;
       const key=canonical(fieldName);
       if(key&&(typeof fieldValue==='string'||typeof fieldValue==='number'))row[key]??=fieldValue;
     }
     // Prefer the normalized observation time and carry explicit source quality through validation.
-    row.observed_at=value?.observed_at??row.observed_at;
+    row.observed_at=value.observed_at??row.observed_at;
+    if(!clean(row.observed_at)&&labelTime)row.observed_at=labelTime;
     for(const key of ['position_timestamp_valid','timestamp_valid','position_timestamp_basis','data_quality'])row[key]=value?.[key];
     const length=VM.lengthMeters(value);
     if(Number.isFinite(length))row.length_m=length;
     return row;
   }
-  function parseTrackJSON(text,{defaults={},assumeUTC=false}={}){
-    if(text.length>MAX_FILE)throw Error('JSON exceeds 10 MiB');
-    let raw;
-    try{raw=JSON.parse(text.replace(/^\uFEFF/,''));}
-    catch{throw Error('Invalid JSON syntax');}
-    if([SCHEMA,LEGACY_SCHEMA].includes(raw?.schema))throw Error('Use Open project files to load a saved Voodoo project');
-    const {result,add}=trackCollector('JSON');
-    let nextTrack=0;
-    function point(row,coordinates,fallback,group){
-      if(coordinates!=null){
-        if(!Array.isArray(coordinates)||coordinates.length<2)throw Error('Invalid point coordinates');
-        [row.longitude,row.latitude]=coordinates;
-      }
-      return observation(row,fallback,assumeUTC,group);
+  function pointObservation(row,coordinates,defaults,assumeUTC,group){
+    if(coordinates!=null){
+      if(!Array.isArray(coordinates)||coordinates.length<2)throw Error('Invalid point coordinates');
+      const [longitude,latitude]=coordinates;
+      row={...row,longitude,latitude};
     }
+    return observation(row,defaults,assumeUTC,group);
+  }
+  function trackGeometryReader(format,{defaults,assumeUTC}){
+    const {result,add,reject}=trackCollector(format);
+    let nextTrack=0;
     function line(coordinates,row,times,label){
       const group=nextTrack++;
       add(label,()=>{
         const coords=routeCoordinates(coordinates);
         if(times===undefined)return {...identity(row,defaults,false),coordinates:coords};
         if(!Array.isArray(times)||times.length!==coords.length)throw Error('Track times and coordinates must have matching lengths');
-        return coords.map((xy,i)=>point({...row,observed_at:times[i]},xy,defaults,group));
+        return coords.map((xy,i)=>pointObservation({...row,observed_at:times[i]},xy,defaults,assumeUTC,group));
       });
     }
     function geometry(shape,properties,label){
@@ -202,7 +236,7 @@
       if(shape?.type==='LineString')line(shape.coordinates,row,times,label);
       else if(shape?.type==='MultiLineString'&&Array.isArray(shape.coordinates)&&shape.coordinates.length){
         if(times!==undefined&&(!Array.isArray(times)||times.length!==shape.coordinates.length||!times.every(Array.isArray))){
-          add(label,()=>{throw Error('MultiLineString needs a timestamp array for each line');});
+          reject(label,'MultiLineString needs a timestamp array for each line');
           return;
         }
         shape.coordinates.forEach((coords,i)=>line(coords,row,times?.[i],`${label}, line ${i+1}`));
@@ -211,10 +245,19 @@
         add(label,()=>{
           if(shape?.type!=='Point')throw Error('Expected a Point, LineString or MultiLineString geometry');
           if(shape.coordinates==null)throw Error('Missing point coordinates');
-          return [point(row,shape.coordinates,defaults,group)];
+          return [pointObservation(row,shape.coordinates,defaults,assumeUTC,group)];
         });
       }
     }
+    return {result,add,reject,line,geometry};
+  }
+  function parseTrackJSON(text,{defaults={},assumeUTC=false}={}){
+    if(text.length>MAX_FILE)throw Error('JSON exceeds 10 MiB');
+    let raw;
+    try{raw=JSON.parse(text.replace(/^\uFEFF/,''));}
+    catch{throw Error('Invalid JSON syntax');}
+    if([SCHEMA,LEGACY_SCHEMA].includes(raw?.schema))throw Error('Use Open project files to load a saved Voodoo project');
+    const {result,add,line,geometry}=trackGeometryReader('JSON',{defaults,assumeUTC});
     if(raw?.type==='FeatureCollection'&&Array.isArray(raw.features)){
       raw.features.forEach((feature,i)=>geometry(feature?.geometry,feature?.properties,`Feature ${i+1}`));
     }else if(raw?.type==='Feature')geometry(raw.geometry,raw.properties,'Feature');
@@ -231,10 +274,10 @@
       }else if(rows){
         for(const fieldName of ['imo','mmsi','callsign','name'])if(meta[fieldName])fallback[fieldName]=meta[fieldName];
         rows.forEach((value,i)=>{
-          add(`Row ${i+1}`,()=>[point(jsonTrackRow(value),value?.coordinates,fallback,grouped?0:i)]);
+          add(`Row ${i+1}`,()=>[pointObservation(jsonTrackRow(value),value?.coordinates,fallback,assumeUTC,grouped?0:i)]);
         });
       }else if(meta.latitude!=null||meta.longitude!=null||Array.isArray(raw?.coordinates)){
-        add('Position',()=>[point(meta,raw.coordinates,defaults,0)]);
+        add('Position',()=>[pointObservation(meta,raw.coordinates,defaults,assumeUTC,0)]);
       }else{
         throw Error('Expected GeoJSON, a JSON coordinate line or position records');
       }
