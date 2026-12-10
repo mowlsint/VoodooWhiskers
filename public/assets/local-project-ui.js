@@ -3,9 +3,11 @@
   'use strict';
   const Core=globalThis.LocalProjectCore,VM=globalThis.VesselModel,VC=globalThis.VesselCategories,$=id=>document.getElementById(id);
   const COLORS=['#f2f27a','#ffafcc','#72efdd','#ffb86b','#b8a1ff','#a9e88b','#fa859a','#90d9ff'];
+  const PARSERS=new Map([['csv',Core.parseCSV],['kml',Core.parseKML],['geojson',Core.parseTrackJSON],['json',Core.parseTrackJSON]]);
   const node=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
   function attach(map,{getWorkflowRows,getHours,isSar,onNeedHistory,onChange,isProjectMode,onSelectProjectPeriod}){
     let projects=[],active=null,preview=null,dirty=new Set(),model=null,layer=null,searchMarker=null,pending=false,searchTimer=null,appliedPeriod=null,categoryIndex=null;
+    let previewRevision=0;
     const enabled=new Set();
     function status(text){$('localProjectStatus').textContent=text;}
     function selected(){return projects.find(p=>p.id===active);}
@@ -28,8 +30,9 @@
       const p=Core.newProject($('localProjectName').value||'Local session');ensureCapacity([...projects,p]);projects.push(p);enabled.add(p.id);active=p.id;dirty.add(p.id);refreshControls();onChange();
     }
     function popup(p){
-      const box=node('div'),title=node('strong',p.name||p.imo||p.mmsi||p.callsign||'Vessel');box.append(title);
-      for(const [label,value] of [['Origin',p.origin==='local'?`Local project: ${p.project_label}`:p._saved_context?'Saved workflow context · local project file':'Workflow observation'],['AIS source',p.origin==='local'?'Analyst-supplied import':VM.sourceLabel(p)],['Context captured UTC',p._context_saved_at],['File',p.file_label],['IMO',p.imo],['MMSI',p.mmsi],['Callsign',p.callsign],['Observed UTC',p.observed_at||p.last_seen_utc],['Position',`${p.latitude}, ${p.longitude}`]])if(value)box.append(node('div',`${label}: ${value}`));
+      const box=node('div'),title=node('strong',p.name||p.imo||p.mmsi||p.callsign||p.file_label||'Vessel');box.append(title);
+      for(const [label,value] of [['Origin',p.origin==='local'?`Local project: ${p.project_label}`:p._saved_context?'Saved workflow context · local project file':'Workflow observation'],['Source',p.origin==='local'?'Analyst-supplied import':VM.sourceLabel(p)],['Context captured UTC',p._context_saved_at],['File',p.file_label],['IMO',p.imo],['MMSI',p.mmsi],['Callsign',p.callsign],['Observed UTC',p.observed_at||p.last_seen_utc],['Position',`${p.latitude}, ${p.longitude}`]])if(value)box.append(node('div',`${label}: ${value}`));
+      if(p.local_track!=null)box.append(node('div','Standalone imported track · vessel identity unavailable'));
       if(p.identity_conflict)box.append(node('div','Conflicting identity details; automatic track connections are blocked.'));
       if(p._local_conflict)box.append(node('div','Unresolved position conflict. No position has been selected as accepted.'));
       VC.appendPopup(box,p,categoryIndex);return box;
@@ -48,8 +51,14 @@
         const sample=item.points.length>300?item.points.filter((p,i)=>i%Math.ceil(item.points.length/300)===0||i===item.points.length-1||item.unresolved.has(p.id)):item.points;
         for(const p of sample){total++;if(drawn>=5000)continue;drawn++;L.circleMarker([p.latitude,p.longitude],{radius:p===item.points.at(-1)?6:3,...VC.describe(p,categoryIndex).style,dashArray:item.unresolved.has(p.id)?'2 2':null}).bindPopup(()=>popup({...p,_local_conflict:item.unresolved.has(p.id)})).addTo(layer);}
       }
-      if($('localShowUndated').checked)for(const r of model.routes){total++;if(drawn>=5000)break;drawn++;const box=node('div',`${r.name||r.imo||r.mmsi||r.callsign} · ${r.project_label} · Undated imported route; not a timed position.`);L.polyline(r.coordinates.map(c=>[c[1],c[0]]),{color:color(r),weight:2,dashArray:'4 5'}).bindPopup(box).addTo(layer);}
-      $('localOverlayStatus').textContent=`${visibleModels.length} vessels in this time window · ${model.rows.filter(p=>p.origin==='local').length} imported observations · ${model.rows.filter(p=>p._saved_context).length} saved workflow observations · ${model.routes.length} undated routes.${model.models.length-visibleModels.length?' '+(model.models.length-visibleModels.length)+' vessels with known AIS length below 17 m hidden.':''}${isProjectMode()?' Historical project period; live workflow positions are hidden.':''}${total>5000?' Map display capped at 5,000 elements; project files retain all points.':''}`;
+      if($('localShowUndated').checked)for(const r of model.routes){total++;if(drawn>=5000)break;drawn++;const box=node('div',`${r.name||r.imo||r.mmsi||r.callsign||r.file_label} · ${r.project_label} · Undated imported route; not a timed position.`);L.polyline(r.coordinates.map(c=>[c[1],c[0]]),{color:color(r),weight:2,dashArray:'4 5'}).bindPopup(box).addTo(layer);}
+      const standalone=visibleModels.filter(item=>item.points[0].local_track!=null).length;
+      $('localOverlayStatus').textContent=`${visibleModels.length-standalone} vessels in this time window${standalone?` · ${standalone} standalone tracks`:''} · ${model.rows.filter(p=>p.origin==='local').length} imported observations · ${model.rows.filter(p=>p._saved_context).length} saved workflow observations · ${model.routes.length} undated routes.${model.models.length-visibleModels.length?' '+(model.models.length-visibleModels.length)+' vessels with known AIS length below 17 m hidden.':''}${isProjectMode()?' Historical project period; live workflow positions are hidden.':''}${total>5000?' Map display capped at 5,000 elements; project files retain all points.':''}`;
+    }
+    function fitLocalTracks(){
+      if(!layer?.getLayers().length)return;
+      const bounds=L.featureGroup(layer.getLayers()).getBounds();
+      if(bounds.isValid())map.fitBounds(bounds.pad(.1),{maxZoom:12});
     }
     function renderConflicts(){
       const root=$('localConflicts');root.replaceChildren();
@@ -95,7 +104,7 @@
       if(!candidates.length){root.append(node('p','No matching vessel observations in the selected time window.'));return;}
       root.append(node('p',`${candidates.length} matching position results in the selected time window${candidates.length>50?' · first 50 shown':''}`));
       for(const p of candidates.slice(0,50)){
-        const button=node('button',`${p.name||p.imo||p.mmsi||p.callsign} · ${p.observed_at||p.last_seen_utc} · ${p.origin==='local'?'Local project':p._saved_context?'Saved workflow context':'Workflow'}${p._local_conflict?' · Unresolved position':''}`);button.type='button';button.className='vesselListItem';
+        const button=node('button',`${p.name||p.imo||p.mmsi||p.callsign||p.file_label} · ${p.observed_at||p.last_seen_utc} · ${p.origin==='local'?'Local project':p._saved_context?'Saved workflow context':'Workflow'}${p._local_conflict?' · Unresolved position':''}`);button.type='button';button.className='vesselListItem';
         button.style.borderLeftColor=VC.describe(p,categoryIndex).primary.color;button.addEventListener('click',()=>{if(searchMarker)map.removeLayer(searchMarker);searchMarker=L.circleMarker([p.latitude,p.longitude],{radius:9,...VC.describe(p,categoryIndex).style,fillOpacity:.5}).bindPopup(()=>popup(p)).addTo(map);map.setView([p.latitude,p.longitude],11);searchMarker.openPopup();});root.append(button);
       }
     }
@@ -122,27 +131,56 @@
         const historyReady=isProjectMode()?false:await onNeedHistory();refreshControls();onChange();status(`${loaded.length} project files loaded locally. Saved workflow context remains available from these files.${loaded.some(p=>!p.workflow_context.captured_at)?' A project has no saved workflow context; expired source observations cannot be restored.':''}${historyReady||isProjectMode()?'':' Current workflow history unavailable.'}`);
       }finally{event.target.value='';}
     }));
+    function invalidatePreview(){
+      previewRevision++;
+      preview=null;
+      $('localImportAdd').disabled=true;
+      $('localImportIssues').replaceChildren();
+    }
     $('localImportPreview').addEventListener('click',()=>run(async()=>{
-      preview=null;$('localImportIssues').replaceChildren();const file=$('localTrackFile').files[0];if(!file)throw Error('Choose a CSV or KML file');if(file.size>Core.MAX_FILE)throw Error('Import exceeds 10 MiB');
+      invalidatePreview();
+      const revision=previewRevision,file=$('localTrackFile').files[0];
+      if(!file)throw Error('Choose a CSV, KML, GeoJSON or JSON track file');
+      if(file.size>Core.MAX_FILE)throw Error('Import exceeds 10 MiB');
+      const format=/\.([^.]+)$/.exec(file.name)?.[1].toLowerCase(),parse=PARSERS.get(format);
+      if(!parse)throw Error('Choose a .csv, .kml, .geojson or .json track file');
       const defaults=Object.fromEntries(['mmsi','imo','callsign','name'].map(k=>[k,$('localDefault_'+k).value]));
       const options={defaults,assumeUTC:$('localAssumeUtc').checked},text=await file.text();
-      const format=/\.kml$/i.test(file.name)?'kml':/\.csv$/i.test(file.name)?'csv':null;if(!format)throw Error('Choose a .csv or .kml file');
-      const parsed=format==='kml'?Core.parseKML(text,options):Core.parseCSV(text,options);
+      if(revision!==previewRevision)return;
+      const parsed=parse(text,options);
       for(const issue of parsed.issues)$('localImportIssues').append(node('li',issue));
       status(`${parsed.observations.length} timestamped observations · ${parsed.routes.length} undated routes · ${parsed.rejected} rejected rows/geometries.${parsed.columns?' Detected columns: '+parsed.columns.join(', '):''}`);
       if(parsed.observations.length||parsed.routes.length)preview={parsed,label:file.name,format};
     }));
     $('localImportAdd').addEventListener('click',()=>run(async()=>{
-      if(!preview)return;if(!selected())addSession();const next=Core.addImport(selected(),preview.parsed,preview.label,preview.format);
-      const historyReady=isProjectMode()?false:await onNeedHistory(),captured=capture(next);
-      const candidates=projects.map(p=>p.id===active?captured:p);ensureCapacity(candidates);replaceProject(captured);preview=null;if(!appliedPeriod)fillPeriod(Core.projectPeriod(visibleProjects()));refreshControls();onChange();status('Imported into the active local project. Download the project to retain this session.'+(historyReady||isProjectMode()?'':' Current workflow history unavailable; saved context and loaded observations remain usable.'));
+      if(!preview)return;
+      const {parsed,label,format}=preview,existing=selected();
+      const next=Core.addImport(existing||Core.newProject($('localProjectName').value),parsed,label,format);
+      const importFile=next.imports.at(-1);
+      const needsHistory=!isProjectMode()&&(parsed.observations.some(p=>p.local_track==null)||parsed.routes.some(r=>r.imo||r.mmsi||r.callsign));
+      const historyReady=!needsHistory||await onNeedHistory(),captured=capture(next);
+      ensureCapacity(existing?projects.map(p=>p.id===existing.id?captured:p):[...projects,captured]);
+      if(existing)replaceProject(captured);
+      else {projects.push(captured);dirty.add(captured.id);}
+      active=captured.id;
+      enabled.add(active);
+      if(parsed.routes.length)$('localShowUndated').checked=true;
+      preview=null;
+      if(!appliedPeriod)fillPeriod(Core.projectPeriod(visibleProjects()));
+      refreshControls();
+      onChange();
+      const window=windowOptions(),outside=parsed.observations.some(p=>!Core.inWindow(p,window));
+      if(parsed.routes.length||model?.rows.some(p=>p.import_id===importFile.id))fitLocalTracks();
+      status('Imported into the active local project. Download the project to retain this session.'
+        +(isSar()?' Leave historical SAR comparison to see local tracks.':outside?' Some positions are outside the selected time window. Use all enabled project dates to show them.':'')
+        +(historyReady?'':' Current workflow history unavailable; saved context and loaded observations remain usable.'));
     }));
-    $('localTrackFile').addEventListener('change',()=>{preview=null;$('localImportAdd').disabled=true;});
-    for(const el of document.querySelectorAll('[data-local-import-option]'))el.addEventListener('input',()=>{preview=null;$('localImportAdd').disabled=true;});
+    $('localTrackFile').addEventListener('change',invalidatePreview);
+    for(const el of document.querySelectorAll('[data-local-import-option]'))el.addEventListener('input',invalidatePreview);
     $('localShowUndated').addEventListener('change',onChange);
     $('localApplyProjectPeriod').addEventListener('click',()=>run(async()=>{const period=Core.validatePeriod({start:$('localPeriodStart').value+'Z',end:$('localPeriodEnd').value+'Z'});appliedPeriod=period;await onSelectProjectPeriod();}));
     $('localUseProjectDates').addEventListener('click',()=>run(async()=>{const period=Core.projectPeriod(visibleProjects());if(!period)throw Error('No dated observations in enabled projects');appliedPeriod=period;fillPeriod(period);await onSelectProjectPeriod();}));
-    $('localFitProjects').addEventListener('click',()=>{if(layer?.getLayers().length){const bounds=L.featureGroup(layer.getLayers()).getBounds();if(bounds.isValid())map.fitBounds(bounds.pad(.1),{maxZoom:12});}});
+    $('localFitProjects').addEventListener('click',fitLocalTracks);
     $('vesselSearch').addEventListener('input',()=>{clearTimeout(searchTimer);if($('vesselSearch').value.trim()&&!isProjectMode())searchTimer=setTimeout(()=>onNeedHistory().then(onChange).catch(()=>status('Historical workflow positions unavailable; search uses the loaded observations.')),180);});
     $('vesselSearch').addEventListener('keydown',event=>{if(event.key==='Enter'){$('vesselList').querySelector('button')?.click();event.preventDefault();}});
     addEventListener('beforeunload',event=>{if(dirty.size){event.preventDefault();event.returnValue='';}});

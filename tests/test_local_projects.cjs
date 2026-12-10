@@ -20,6 +20,41 @@ test('invalid identities, ambiguous dates, impossible coordinates and bad quotes
 test('preview retains valid zero coordinates and reports rejected rows separately',()=>{
  const p=C.parseCSV('mmsi,lat,lon,timestamp\n273123456,0,0,2026-11-16T11:00:00Z\n273123456,,10,2026-11-16T11:00:00Z\n');assert.equal(p.observations.length,1);assert.equal(p.observations[0].latitude,0);assert.equal(p.rejected,1);
 });
+test('GeoJSON accepts undated lines and date properties, and rejects invalid observations independently',()=>{
+ const features=[
+  {type:'Feature',geometry:{type:'MultiLineString',coordinates:[[[0,55],[.1,55]],[[1,55],[1.1,55]]]}},
+  {type:'Feature',geometry:{type:'Point',coordinates:[0,55,5]},properties:{mmsi:273123456,last_seen_utc:point().observed_at,position_timestamp_valid:true,position_timestamp_basis:'source_timestamp'}},
+  {type:'Feature',geometry:{type:'Point',coordinates:[0,55]},properties:{time:point().observed_at,position_timestamp_valid:false}},
+  {type:'Feature',geometry:{type:'LineString',coordinates:[[180.1,55],[0,55]]}},
+  {type:'Feature',geometry:{type:'LineString',coordinates:[[0,55],[.01,55]]},properties:{coordTimes:[point().observed_at]}}
+ ];
+ const parsed=C.parseTrackJSON(JSON.stringify({type:'FeatureCollection',features}));
+ assert.equal(parsed.routes.length,2);
+ assert.equal(parsed.observations.length,1);
+ assert.equal(parsed.observations[0].longitude,0);
+ assert.equal(parsed.observations[0].position_timestamp_basis,'source_timestamp');
+ assert.equal(parsed.rejected,3);
+ assert.match(parsed.issues[0],/unreliable/);
+ assert.match(parsed.issues[2],/matching lengths/);
+ const saved=C.addImport(C.newProject(),parsed,'export.geojson','geojson');
+ assert.deepEqual(C.loadProject(C.serialize(saved)),saved);
+});
+test('named JSON position sequences and dated GeoJSON lines remain separate local tracks',()=>{
+ const times=[point(2).observed_at,point(1).observed_at],coordinates=[[10,55],[10.1,55]];
+ const json=C.parseTrackJSON(JSON.stringify({name:'Example ship',points:coordinates.map((xy,i)=>({coordinates:xy,timestamp:times[i]}))}));
+ const geo=C.parseTrackJSON(JSON.stringify({type:'Feature',geometry:{type:'LineString',coordinates},properties:{name:'Example ship',coordTimes:times}}));
+ let p=C.addImport(C.newProject(),json,'track.json','json');
+ p=C.addImport(p,geo,'track.geojson','geojson');
+ const reopened=C.loadProject(C.serialize(p));
+ const m=C.reconcile([reopened],[point()],{now});
+ assert.deepEqual(m.models.map(model=>model.segments.length),[1,1]);
+ assert.ok(m.rows.every(row=>row.origin==='local'));
+ assert.equal(C.reconcile([reopened],[],{now,hours:1}).rows.length,2);
+ assert.deepEqual(C.parseTrackJSON(JSON.stringify({points:coordinates})).routes[0].coordinates,coordinates);
+ assert.equal(C.parseTrackJSON(JSON.stringify({coordinates:coordinates[0],time:times[0]})).observations.length,1);
+ assert.throws(()=>C.parseTrackJSON(C.serialize(p)),/Open project files/);
+ assert.throws(()=>C.parseTrackJSON('{oops'),/Invalid JSON syntax/);
+});
 test('canonical project roundtrip preserves points, geometry, identities and local choices',()=>{
  const p=project([point(),point(2,{longitude:10.1})]);p.imports[0].routes.push({mmsi:'273123456',imo:'',callsign:'',name:'Route',coordinates:[[10,55],[10.1,55.1]]});p.decisions.example='choice';assert.deepEqual(C.loadProject(C.serialize(p)),p);
 });

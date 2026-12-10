@@ -33,11 +33,11 @@ async function boot(t,{offline=false,prepareRows=()=>{},aircraftResponse=null,sa
  w.console.error=(...args)=>errors.push(args.map(String).join(' '));
  w.console.warn=()=>{};
  let map;
- for(const asset of ['vendor/leaflet.js','sar-map-hook.js','vessel-model.js','vessel-categories.js','traffic-context.js','gfw-grid.js','local-project-core.js','local-project-ui.js','special-aircraft.js','satellite-images.js','infrastructure-watch.js']){
+ for(const asset of ['vendor/leaflet.js','sar-map-hook.js','vessel-model.js','vessel-categories.js','traffic-context.js','gfw-grid.js','gfw-events.js','local-project-core.js','local-project-ui.js','special-aircraft.js','aircraft-delayed-history.js','satellite-images.js','infrastructure-watch.js']){
   if(asset==='sar-map-hook.js'){const original=w.L.map;w.L.map=function(...args){map=original(...args);return map;};}
   w.eval(fs.readFileSync(path.join(root,'public/assets',asset),'utf8'));
  }
- await until(()=>!['Loading data','Initialisation failed'].includes(w.document.getElementById('dataStatus').textContent));
+ await until(()=>w.document.getElementById('dataStatus').textContent!=='Loading data');
  assert.deepEqual(errors,[]);
  const $=id=>w.document.getElementById(id);
  function fileInput(id,files){Object.defineProperty($(id),'files',{value:files,configurable:true});}
@@ -138,6 +138,38 @@ test('KML parser accepts timestamped Points, gx:Track and separate undated route
  const p=C.parseKML(kml,{defaults:{mmsi:'273123456'}});assert.equal(p.observations.length,2);assert.equal(p.routes.length,1);assert.equal(p.rejected,0);assert.equal(p.observations[1].longitude,11);
  assert.throws(()=>C.parseKML('<!DOCTYPE kml><kml/>'),/DTD/);assert.throws(()=>C.parseKML('<kml><NetworkLink/></kml>'),/Linked/);assert.throws(()=>C.parseKML('<kml><bad></kml>'),/Invalid/);
  const broken=C.parseKML('<kml xmlns:gx="http://www.google.com/kml/ext/2.2"><Placemark><gx:Track><when>'+when+'</when><gx:coord>10 55 0</gx:coord><gx:coord>11 56 0</gx:coord></gx:Track></Placemark></kml>',{defaults:{mmsi:'273123456'}});assert.equal(broken.observations.length,0);assert.equal(broken.rejected,1);
+ const standalone=C.parseKML(kml);
+ assert.equal(standalone.observations.length,2);
+ assert.notEqual(standalone.observations[1].local_track,undefined);
+ assert.equal(standalone.routes.length,1);
+});
+test('local file controls add an identifier-free KML line, GeoJSON route and dated JSON positions offline',async t=>{
+ const b=await boot(t,{offline:true});
+ const time=new Date(b.now-3600000).toISOString();
+ const files=[
+  ['route.KML','<kml><Placemark><name>Local route</name><Point><coordinates>8,54</coordinates></Point><LineString><coordinates>8,54,0 8.1,54.1,0</coordinates></LineString></Placemark></kml>',/1 undated routes · 1 rejected/],
+  ['route.geojson',JSON.stringify({type:'LineString',coordinates:[[9,54],[9.1,54.1]]}),/1 undated routes/],
+  ['positions.json',JSON.stringify({name:'Local JSON track',points:[{lat:54,lon:8,time}]}),/1 timestamped observations/]
+ ];
+ const requests=b.requests.length;
+ b.$('localShowUndated').checked=false;
+ for(const [name,text,summary] of files){
+  b.fileInput('localTrackFile',[{name,size:Buffer.byteLength(text),text:async()=>text}]);
+  b.$('localImportPreview').click();
+  await until(()=>!b.$('localImportAdd').disabled);
+  assert.match(b.$('localProjectStatus').textContent,summary);
+  b.$('localImportAdd').click();
+  await until(()=>b.$('localProjectStatus').textContent.startsWith('Imported'));
+ }
+ assert.equal(b.$('localShowUndated').checked,true);
+ assert.match(b.$('localOverlayStatus').textContent,/1 standalone tracks.*2 undated routes/);
+ const drawnRoutes=Object.values(b.getMap()._layers).filter(l=>l.options?.dashArray==='4 5'&&l.getPopup?.());
+ assert.equal(drawnRoutes.length,2);
+ b.$('localProjectSave').click();
+ await until(()=>b.downloads.length===1);
+ assert.equal(b.w.LocalProjectCore.loadProject(await b.downloads[0].text()).imports.length,3);
+ assert.equal(b.requests.length,requests);
+ assert.deepEqual(b.errors,[]);
 });
 test('untrusted names stay text and local overlays/search pause during historical SAR comparison',async t=>{
  const b=await boot(t);b.input('localProjectName','<img src=x onerror=alert(1)>');b.$('localNewSession').click();await until(()=>b.$('localProjectList').textContent.includes('<img'));

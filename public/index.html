@@ -92,7 +92,7 @@
       </section>
       <section class="card localProjectCard">
         <h2>Local vessel projects</h2>
-        <p>Imported AIS stays in this browser session. Download a project file to keep it. No account, upload or repository storage is used.</p>
+        <p>Imported tracks stay in this browser session. Download a project file to keep a copy.</p>
         <div class="localActions"><button type="button" id="localNewSession">New session</button><button type="button" id="localFitProjects">Fit local tracks</button></div>
         <label for="localProjectFiles">Open project files · overlays can be combined</label><input id="localProjectFiles" type="file" accept=".json,.vwproject.json" multiple>
         <label for="localActiveProject">Active project for new imports and download</label><select id="localActiveProject"></select>
@@ -105,19 +105,19 @@
         </details>
         <label for="localProjectName">Project name</label><input id="localProjectName" type="text" maxlength="180" placeholder="Session name">
         <div class="localActions"><button type="button" id="localProjectRename">Rename</button><button type="button" id="localProjectSave">Download project</button><button type="button" id="localProjectRemove">Remove from session</button></div>
-        <details><summary>Import CSV or KML</summary>
-          <label for="localTrackFile">AIS observations or route file</label><input id="localTrackFile" type="file" accept=".csv,.kml">
+        <details><summary>Import track file</summary>
+          <label for="localTrackFile">Track file (CSV, KML, GeoJSON or JSON)</label><input id="localTrackFile" type="file" accept=".csv,.kml,.geojson,.json,text/csv,application/vnd.google-earth.kml+xml,application/geo+json,application/json">
           <p>Optional identity fields fill missing values only. Names never merge vessels. Callsign-only links are made only when unambiguous.</p>
           <label for="localDefault_mmsi">MMSI</label><input id="localDefault_mmsi" type="text" inputmode="numeric" maxlength="9" data-local-import-option>
           <label for="localDefault_imo">IMO</label><input id="localDefault_imo" type="text" inputmode="numeric" maxlength="7" data-local-import-option>
           <label for="localDefault_callsign">Callsign</label><input id="localDefault_callsign" type="text" maxlength="180" data-local-import-option>
           <label for="localDefault_name">Vessel name</label><input id="localDefault_name" type="text" maxlength="180" data-local-import-option>
           <label><input id="localAssumeUtc" type="checkbox" data-local-import-option> Timestamps without a timezone are UTC</label>
-          <p>CSV: latitude, longitude and time columns. KML: timestamped Points or gx:Track. LineStrings without per-point times remain undated routes.</p>
+          <p>Timestamped positions follow the selected time window. Route lines without per-point timestamps are shown as dashed lines.</p>
           <div class="localActions"><button type="button" id="localImportPreview">Preview import</button><button type="button" id="localImportAdd" disabled>Add to active project</button></div>
           <ul id="localImportIssues"></ul>
         </details>
-        <label><input id="localShowUndated" type="checkbox"> Show undated routes separately · excluded from timed vessel search</label>
+        <label><input id="localShowUndated" type="checkbox" checked> Show undated routes separately · excluded from timed vessel search</label>
         <p id="localProjectStatus" role="status">No local files loaded.</p><p id="localOverlayStatus" role="status"></p>
         <details><summary id="localConflictSummary">Position conflicts</summary><p>Choose the accepted position when sources disagree. Unresolved positions stay separate and are not connected. Source data is retained in project files.</p><div id="localConflicts"></div></details>
         <p><a href="https://github.com/mowlsint/VoodooWhiskers/blob/main/docs/operations/LOCAL_VESSEL_PROJECTS.md" target="_blank" rel="noopener noreferrer">Local project help ↗</a></p>
@@ -263,8 +263,8 @@
   <script src="./assets/traffic-context.js?v=20261118-length-filter"></script>
   <script src="./assets/gfw-grid.js?v=20261111-hover-age"></script>
   <script src="./assets/gfw-events.js?v=20261123-sharded"></script>
-  <script src="./assets/local-project-core.js?v=20261118-length-filter"></script>
-  <script src="./assets/local-project-ui.js?v=20261118-length-filter"></script>
+  <script src="./assets/local-project-core.js?v=20261210-track-import"></script>
+  <script src="./assets/local-project-ui.js?v=20261210-track-import"></script>
   <script src="./assets/special-aircraft.js?v=20261126-offshore"></script>
   <script src="./assets/aircraft-directory.js?v=20261126-english"></script>
   <script src="./assets/aircraft-delayed-history.js?v=20261126"></script>

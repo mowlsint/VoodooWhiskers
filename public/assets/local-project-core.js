@@ -5,10 +5,15 @@
   const clean=v=>String(v??'').trim().slice(0,180);
   const field=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
   const ALIASES={mmsi:['mmsi','maritimemobileserviceidentity'],imo:['imo','imonumber','imono'],callsign:['callsign','call','rufzeichen'],name:['name','shipname','vesselname','vessel','schiffsname'],latitude:['lat','latitude','breite','breitengrad'],longitude:['lon','lng','long','longitude','lange','langengrad'],observed_at:['timestamp','time','datetime','dateandtime','positiontime','positiontimestamp','timestamputc','datetimeutc','timeutc','observedat','lastseenutc'],date:['date','datum'],sog:['sog','speed','speedoverground'],cog:['cog','course','courseoverground']};
-  const canonical=name=>Object.keys(ALIASES).find(k=>ALIASES[k].includes(field(name)));
+  function canonical(name){
+    const key=field(name);
+    return Object.keys(ALIASES).find(k=>ALIASES[k].includes(key));
+  }
   const id=()=>globalThis.crypto?.randomUUID?.()||`local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   function timestamp(value,utc=false){
+    if(value!=null&&typeof value!=='string'&&typeof value!=='number')throw Error('Invalid timestamp; use ISO date/time');
     let s=String(value??'').trim();
+    if(!s)throw Error('Observation time is missing');
     if(/^\d{10}(?:\.\d+)?$/.test(s))s=new Date(Number(s)*1000).toISOString();
     else if(/^\d{13}$/.test(s))s=new Date(Number(s)).toISOString();
     else {s=s.replace(' ','T');if(!/(Z|[+-]\d\d:\d\d)$/i.test(s)){if(!utc)throw Error('Timestamp needs a UTC offset or the explicit UTC option');s+='Z';}}
@@ -18,18 +23,31 @@
     const day=s.slice(0,10),d=new Date(day+'T00:00:00Z');if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==day)throw Error('Invalid calendar date');
     return new Date(ms).toISOString();
   }
-  function number(value){const s=String(value??'').trim().replace(',','.');if(!s||!/^[-+]?\d+(?:\.\d+)?$/.test(s))throw Error('Invalid coordinate');return Number(s);}
-  function identity(row,defaults={}){
+  function number(value){
+    if(typeof value==='number'&&Number.isFinite(value))return value;
+    if(typeof value!=='string')throw Error('Invalid coordinate');
+    const s=value.trim().replace(',','.');
+    if(!/^[-+]?\d+(?:\.\d+)?$/.test(s))throw Error('Invalid coordinate');
+    return Number(s);
+  }
+  const hasVesselIdentity=p=>Boolean(p.imo||p.mmsi||p.callsign);
+  function identity(row,defaults={},required=true){
     const out={};for(const key of ['imo','mmsi','callsign','name'])out[key]=clean(row[key]||defaults[key]);
     if(out.imo&&!VM.imo(out.imo))throw Error('Invalid IMO number/check digit');
     if(out.mmsi&&!VM.mmsi(out.mmsi))throw Error('Invalid MMSI');
     out.imo=out.imo?VM.imo(out.imo):'';out.mmsi=out.mmsi?VM.mmsi(out.mmsi):'';out.callsign=out.callsign.toUpperCase();
-    if(!out.imo&&!out.mmsi&&!out.callsign)throw Error('MMSI, IMO or callsign required; names alone cannot identify a vessel');
+    if(required&&!hasVesselIdentity(out))throw Error('MMSI, IMO or callsign required; names alone cannot identify a vessel');
     return out;
   }
-  function observation(row,defaults={},utc=false){
-    const p={...identity(row,defaults),latitude:number(row.latitude),longitude:number(row.longitude),observed_at:timestamp(row.observed_at,utc)};
+  function observation(row,defaults={},utc=false,localTrack=null){
+    const basis=typeof row.position_timestamp_basis==='string'?clean(row.position_timestamp_basis):'';
+    if(row.position_timestamp_valid===false||row.timestamp_valid===false||row.data_quality?.timestamp_repaired||/_(fallback|invalid)$/i.test(basis))throw Error('Source marks the observation time as unreliable');
+    const p={...identity(row,defaults,localTrack===null),latitude:number(row.latitude),longitude:number(row.longitude),observed_at:timestamp(row.observed_at,utc)};
     if(!VM.coordinates(p))throw Error('Coordinate outside latitude/longitude range');
+    if(!hasVesselIdentity(p))p.local_track=localTrack;
+    if(row.position_timestamp_valid===true)p.position_timestamp_valid=true;
+    if(row.timestamp_valid===true)p.timestamp_valid=true;
+    if(basis)p.position_timestamp_basis=basis;
     const length=VM.lengthMeters(row);if(Number.isFinite(length))p.length_m=length;
     for(const key of ['sog','cog'])if(row[key]!=null&&String(row[key]).trim()!==''){const n=number(row[key]);if(n<0||n>(key==='sog'?150:360))throw Error('Invalid '+key);p[key]=n;}
     return p;
@@ -69,6 +87,33 @@
     }
     return {observations,routes:[],rejected,issues,columns:rows[index]};
   }
+  function routeCoordinates(coords){
+    if(!Array.isArray(coords)||coords.length<2)throw Error('Route needs at least two coordinates');
+    if(coords.length>MAX_POINTS)throw Error('Route exceeds the point limit');
+    return coords.map(pair=>{
+      if(!Array.isArray(pair)||pair.length<2)throw Error('Invalid route coordinate');
+      const longitude=number(pair[0]),latitude=number(pair[1]);
+      if(!VM.coordinates({longitude,latitude}))throw Error('Coordinate outside latitude/longitude range');
+      return [longitude,latitude];
+    });
+  }
+  function trackCollector(format){
+    const result={observations:[],routes:[],rejected:0,issues:[]};
+    let vertices=0;
+    function add(label,read){
+      let item;
+      try{item=read();}
+      catch(error){
+        result.rejected++;
+        if(result.issues.length<10)result.issues.push(`${label}: ${error.message}`);
+        return;
+      }
+      if(Array.isArray(item))result.observations.push(...item);
+      else {result.routes.push(item);vertices+=item.coordinates.length;}
+      if(result.observations.length+vertices>MAX_POINTS)throw Error(`${format} exceeds the point limit`);
+    }
+    return {result,add};
+  }
   const elements=(node,name)=>Array.from(node.getElementsByTagName('*')).filter(n=>n.localName===name);
   function parseKML(text,{defaults={},assumeUTC=false,Parser=globalThis.DOMParser}={}){
     if(text.length>MAX_FILE)throw Error('KML exceeds 10 MiB');
@@ -77,36 +122,125 @@
     const doc=new Parser().parseFromString(text,'application/xml');
     if(elements(doc,'parsererror').length||doc.documentElement?.localName!=='kml')throw Error('Invalid KML XML');
     if(elements(doc,'NetworkLink').length)throw Error('Linked KML is not loaded; import a self-contained file');
-    const observations=[],routes=[],issues=[];let rejected=0,vertices=0;
+    const {result,add}=trackCollector('KML');
+    let localTrack=0;
     for(const placemark of elements(doc,'Placemark')){
       const meta={name:elements(placemark,'name')[0]?.textContent||''};
       for(const n of [...elements(placemark,'Data'),...elements(placemark,'SimpleData')]){
         const key=canonical(n.getAttribute('name'));if(key)meta[key]=n.localName==='Data'?(elements(n,'value')[0]?.textContent||''):n.textContent;
       }
       const when=elements(placemark,'TimeStamp')[0];if(when&&!meta.observed_at)meta.observed_at=elements(when,'when')[0]?.textContent;
-      try{
-        const ident=identity(meta,defaults),tracks=elements(placemark,'Track');
-        for(const track of tracks){
+      const label=clean(meta.name)||'Placemark';
+      for(const track of elements(placemark,'Track')){
+        const group=localTrack++;
+        add(label,()=>{
           const times=elements(track,'when'),coords=elements(track,'coord');
           if(times.length!==coords.length||!times.length)throw Error('Track times and coordinates must have matching lengths');
-          if(times.length+observations.length+vertices>MAX_POINTS)throw Error('KML exceeds the point limit');
-          // Validate a whole geometry before adding it; malformed tracks are not partially imported.
-          const points=coords.map((c,i)=>{const xy=c.textContent.trim().split(/\s+/);return observation({...ident,longitude:xy[0],latitude:xy[1],observed_at:times[i].textContent},defaults,assumeUTC);});
-          observations.push(...points);
-        }
-        for(const point of elements(placemark,'Point')){
-          const xy=elements(point,'coordinates')[0]?.textContent.trim().split(',')||[];
-          observations.push(observation({...ident,...meta,longitude:xy[0],latitude:xy[1]},defaults,assumeUTC));
-        }
-        for(const line of elements(placemark,'LineString')){
-          const coords=(elements(line,'coordinates')[0]?.textContent||'').trim().split(/\s+/).filter(Boolean).map(v=>{const c=v.split(',').map(number);if(c.length<2||!VM.coordinates({longitude:c[0],latitude:c[1]}))throw Error('Invalid route coordinate');return c.slice(0,2);});
-          if(coords.length<2)throw Error('Route needs at least two coordinates');
-          routes.push({...ident,coordinates:coords});vertices+=coords.length;
-        }
-      }catch(e){rejected++;if(issues.length<10)issues.push(`${clean(meta.name)||'Placemark'}: ${e.message}`);}
-      if(observations.length+vertices>MAX_POINTS)throw Error('KML exceeds the point limit');
+          if(coords.length>MAX_POINTS)throw Error('KML track exceeds the point limit');
+          return coords.map((coord,i)=>{
+            const [longitude,latitude]=coord.textContent.trim().split(/\s+/);
+            return observation({...meta,longitude,latitude,observed_at:times[i].textContent},defaults,assumeUTC,group);
+          });
+        });
+      }
+      for(const point of elements(placemark,'Point')){
+        const group=localTrack++;
+        add(label,()=>{
+          const [longitude,latitude]=(elements(point,'coordinates')[0]?.textContent||'').trim().split(',');
+          return [observation({...meta,longitude,latitude},defaults,assumeUTC,group)];
+        });
+      }
+      for(const line of elements(placemark,'LineString'))add(label,()=>{
+        const coords=(elements(line,'coordinates')[0]?.textContent||'').trim().split(/\s+/).map(v=>v.split(','));
+        return {...identity(meta,defaults,false),coordinates:routeCoordinates(coords)};
+      });
     }
-    return {observations,routes,rejected,issues};
+    if(!result.observations.length&&!result.routes.length&&!result.rejected)throw Error('KML contains no supported track points or lines');
+    return result;
+  }
+  function jsonTrackRow(value){
+    if(!value||typeof value!=='object'||Array.isArray(value))return {};
+    const row={};
+    for(const [fieldName,fieldValue] of Object.entries(value??{})){
+      const key=canonical(fieldName);
+      if(key&&(typeof fieldValue==='string'||typeof fieldValue==='number'))row[key]??=fieldValue;
+    }
+    // Prefer the normalized observation time and carry explicit source quality through validation.
+    row.observed_at=value?.observed_at??row.observed_at;
+    for(const key of ['position_timestamp_valid','timestamp_valid','position_timestamp_basis','data_quality'])row[key]=value?.[key];
+    const length=VM.lengthMeters(value);
+    if(Number.isFinite(length))row.length_m=length;
+    return row;
+  }
+  function parseTrackJSON(text,{defaults={},assumeUTC=false}={}){
+    if(text.length>MAX_FILE)throw Error('JSON exceeds 10 MiB');
+    let raw;
+    try{raw=JSON.parse(text.replace(/^\uFEFF/,''));}
+    catch{throw Error('Invalid JSON syntax');}
+    if([SCHEMA,LEGACY_SCHEMA].includes(raw?.schema))throw Error('Use Open project files to load a saved Voodoo project');
+    const {result,add}=trackCollector('JSON');
+    let nextTrack=0;
+    function point(row,coordinates,fallback,group){
+      if(coordinates!=null){
+        if(!Array.isArray(coordinates)||coordinates.length<2)throw Error('Invalid point coordinates');
+        [row.longitude,row.latitude]=coordinates;
+      }
+      return observation(row,fallback,assumeUTC,group);
+    }
+    function line(coordinates,row,times,label){
+      const group=nextTrack++;
+      add(label,()=>{
+        const coords=routeCoordinates(coordinates);
+        if(times===undefined)return {...identity(row,defaults,false),coordinates:coords};
+        if(!Array.isArray(times)||times.length!==coords.length)throw Error('Track times and coordinates must have matching lengths');
+        return coords.map((xy,i)=>point({...row,observed_at:times[i]},xy,defaults,group));
+      });
+    }
+    function geometry(shape,properties,label){
+      const row=jsonTrackRow(properties);
+      const times=properties?.coordTimes??properties?.coord_times??properties?.timestamps;
+      if(shape?.type==='LineString')line(shape.coordinates,row,times,label);
+      else if(shape?.type==='MultiLineString'&&Array.isArray(shape.coordinates)&&shape.coordinates.length){
+        if(times!==undefined&&(!Array.isArray(times)||times.length!==shape.coordinates.length||!times.every(Array.isArray))){
+          add(label,()=>{throw Error('MultiLineString needs a timestamp array for each line');});
+          return;
+        }
+        shape.coordinates.forEach((coords,i)=>line(coords,row,times?.[i],`${label}, line ${i+1}`));
+      }else{
+        const group=nextTrack++;
+        add(label,()=>{
+          if(shape?.type!=='Point')throw Error('Expected a Point, LineString or MultiLineString geometry');
+          if(shape.coordinates==null)throw Error('Missing point coordinates');
+          return [point(row,shape.coordinates,defaults,group)];
+        });
+      }
+    }
+    if(raw?.type==='FeatureCollection'&&Array.isArray(raw.features)){
+      raw.features.forEach((feature,i)=>geometry(feature?.geometry,feature?.properties,`Feature ${i+1}`));
+    }else if(raw?.type==='Feature')geometry(raw.geometry,raw.properties,'Feature');
+    else if(['Point','LineString','MultiLineString'].includes(raw?.type))geometry(raw,raw.properties??raw,'Geometry');
+    else if(!raw?.type&&Array.isArray(raw?.coordinates)&&Array.isArray(raw.coordinates[0]))line(raw.coordinates,jsonTrackRow(raw),raw.coordTimes??raw.coord_times??raw.timestamps,'Route');
+    else if(Array.isArray(raw)&&Array.isArray(raw[0]))line(raw,{},undefined,'Route');
+    else {
+      const key=['points','positions','observations','contacts','items'].find(name=>Array.isArray(raw?.[name]));
+      const rows=Array.isArray(raw)?raw:key?raw[key]:null;
+      const meta=jsonTrackRow(raw),fallback={...defaults};
+      const grouped=key==='points'||key==='positions';
+      if(grouped&&Array.isArray(rows[0])){
+        line(rows,meta,raw.coordTimes??raw.coord_times??raw.timestamps,'Route');
+      }else if(rows){
+        for(const fieldName of ['imo','mmsi','callsign','name'])if(meta[fieldName])fallback[fieldName]=meta[fieldName];
+        rows.forEach((value,i)=>{
+          add(`Row ${i+1}`,()=>[point(jsonTrackRow(value),value?.coordinates,fallback,grouped?0:i)]);
+        });
+      }else if(meta.latitude!=null||meta.longitude!=null||Array.isArray(raw?.coordinates)){
+        add('Position',()=>[point(meta,raw.coordinates,defaults,0)]);
+      }else{
+        throw Error('Expected GeoJSON, a JSON coordinate line or position records');
+      }
+    }
+    if(!result.observations.length&&!result.routes.length&&!result.rejected)throw Error('JSON contains no track points or lines');
+    return result;
   }
   function emptyContext(){return {schema:CONTEXT_SCHEMA,captured_at:null,scope:'matched_vessels_only',observations:[]};}
   function newProject(label='Local session'){return {schema:SCHEMA,id:id(),label:clean(label)||'Local session',created_at:new Date().toISOString(),imports:[],decisions:{},workflow_context:emptyContext(),project_period:null};}
@@ -169,8 +303,13 @@
     const ids=new Set();
     for(const file of raw.imports){
       if(typeof file.id!=='string'||!file.id||file.id.length>100||ids.has(file.id)||!Array.isArray(file.observations)||file.observations.length>MAX_POINTS||!Array.isArray(file.routes))throw Error('Invalid project import');ids.add(file.id);
-      const f={id:file.id,label:clean(file.label),format:clean(file.format),observations:file.observations.map(r=>observation(r)),routes:[]};
-      for(const r of file.routes){if(!Array.isArray(r.coordinates)||r.coordinates.length<2||r.coordinates.length>MAX_POINTS)throw Error('Invalid project route');const coordinates=r.coordinates.map(c=>{if(!Array.isArray(c)||c.length!==2||!VM.coordinates({longitude:c[0],latitude:c[1]}))throw Error('Invalid project coordinate');return c.map(number);});f.routes.push({...identity(r),coordinates});}
+      const observations=file.observations.map(r=>{
+        const group=r.local_track;
+        if(group!=null&&(!Number.isSafeInteger(group)||group<0))throw Error('Invalid local track group');
+        return observation(r,{},false,group??null);
+      });
+      const f={id:file.id,label:clean(file.label),format:clean(file.format),observations,routes:[]};
+      for(const r of file.routes){if(!Array.isArray(r.coordinates)||r.coordinates.some(c=>!Array.isArray(c)||c.length!==2))throw Error('Invalid project coordinate');f.routes.push({...identity(r,{},false),coordinates:routeCoordinates(r.coordinates)});}
       p.imports.push(f);if(count([p])>MAX_POINTS)throw Error('Project exceeds 50,000 points');
     }
     if(raw.decisions&&typeof raw.decisions==='object'&&!Array.isArray(raw.decisions))for(const [key,value] of Object.entries(raw.decisions)){if(key.length<20000&&typeof value==='string'&&value.length<1000)p.decisions[key]=value;}
@@ -190,15 +329,18 @@
     const rows=[...workflowRows.values()];
     const routes=[];
     for(const project of projects)for(const f of project.imports){
-      f.observations.forEach((p,n)=>rows.push({...p,id:JSON.stringify([project.id,f.id,n]),origin:'local',project_id:project.id,project_label:project.label,file_label:f.label}));
+      f.observations.forEach((p,n)=>rows.push({...p,id:JSON.stringify([project.id,f.id,n]),origin:'local',project_id:project.id,project_label:project.label,import_id:f.id,file_label:f.label}));
       f.routes.forEach(r=>routes.push({...r,project_id:project.id,project_label:project.label,file_label:f.label}));
     }
     const mmsiImo=new Map(),blockedMmsis=new Set(rows.filter(p=>p._saved_context&&p.identity_conflict).map(p=>VM.mmsi(p.mmsi)).filter(Boolean));
     for(const p of rows){const i=VM.imo(p.imo),m=VM.mmsi(p.mmsi);if(i&&m){if(!mmsiImo.has(m))mmsiImo.set(m,new Set());mmsiImo.get(m).add(i);}}
     function strong(p){const i=VM.imo(p.imo),m=VM.mmsi(p.mmsi),aliases=mmsiImo.get(m);return i?'imo:'+i:m?(aliases?.size===1?'imo:'+[...aliases][0]:'mmsi:'+m):'';}
     const calls=new Map();for(const p of rows){const c=clean(p.callsign).toUpperCase(),s=strong(p);if(c&&s){if(!calls.has(c))calls.set(c,new Set());calls.get(c).add(s);}}
-    function bind(p){const c=clean(p.callsign).toUpperCase(),aliases=calls.get(c);return {...p,identity:strong(p)||(aliases?.size===1?[...aliases][0]:'callsign:'+c),identity_conflict:Boolean(p._saved_context&&p.identity_conflict||blockedMmsis.has(VM.mmsi(p.mmsi))||mmsiImo.get(VM.mmsi(p.mmsi))?.size>1||(!strong(p)&&aliases?.size>1))};}
-    const bound=rows.map(bind),boundRoutes=routes.map(bind),localIdentities=new Set([...bound.filter(p=>p.origin==='local'),...boundRoutes].map(p=>p.identity));
+    function bind(p){
+      if(p.origin==='local'&&p.local_track!=null)return {...p,identity:'local-track:'+JSON.stringify([p.project_id,p.import_id,p.local_track]),identity_conflict:false};
+      const c=clean(p.callsign).toUpperCase(),aliases=calls.get(c);return {...p,identity:strong(p)||(aliases?.size===1?[...aliases][0]:'callsign:'+c),identity_conflict:Boolean(p._saved_context&&p.identity_conflict||blockedMmsis.has(VM.mmsi(p.mmsi))||mmsiImo.get(VM.mmsi(p.mmsi))?.size>1||(!strong(p)&&aliases?.size>1))};
+    }
+    const bound=rows.map(bind),boundRoutes=routes.map(r=>hasVesselIdentity(r)?bind(r):r),localIdentities=new Set([...bound.filter(p=>p.origin==='local'),...boundRoutes].map(p=>p.identity).filter(Boolean));
     return {rows:bound.filter(p=>localIdentities.has(p.identity)),routes:boundRoutes,localIdentities};
   }
   function reconcile(projects,workflow,{hours=336,now=Date.now(),period=null}={}){
@@ -211,7 +353,9 @@
     for(const [identity,rows] of groups){
       const sorted=[...new Map(rows.map(p=>[p.id,p])).values()].sort((a,b)=>VM.observed(a)-VM.observed(b)||a.id.localeCompare(b.id));
       const parent=new Map();const find=x=>{let n=x;while(parent.get(n)!==n)n=parent.get(n);return n;};
-      for(let i=0;i<sorted.length;i++)for(let j=i+1;j<sorted.length&&VM.observed(sorted[j])-VM.observed(sorted[i])<=300000;j++){
+      // A standalone track has no competing identity or source; only simultaneous discrepancies are conflicts.
+      const comparisonWindow=rows[0].local_track==null?300000:0;
+      for(let i=0;i<sorted.length;i++)for(let j=i+1;j<sorted.length&&VM.observed(sorted[j])-VM.observed(sorted[i])<=comparisonWindow;j++){
         if(++comparisons>2000000)throw Error('Too many overlapping observations; split the input files');
         const a=sorted[i],b=sorted[j];if(a.origin==='workflow'&&b.origin==='workflow')continue;
         const distance=VM.distance(VM.coordinates(a),VM.coordinates(b));
@@ -237,5 +381,5 @@
     }
     return {...data,models,conflicts,managed};
   }
-  return {SCHEMA,LEGACY_SCHEMA,MAX_POINTS,MAX_PROJECTS,MAX_FILE,MAX_PROJECT_BYTES,parseCSV,parseKML,newProject,addImport,serialize,loadProject,count,reconcile,fingerprint,timestamp,withWorkflowContext,validatePeriod,projectPeriod};
+  return {SCHEMA,LEGACY_SCHEMA,MAX_POINTS,MAX_PROJECTS,MAX_FILE,MAX_PROJECT_BYTES,parseCSV,parseKML,parseTrackJSON,newProject,addImport,serialize,loadProject,count,reconcile,fingerprint,timestamp,withWorkflowContext,validatePeriod,projectPeriod,inWindow};
 });

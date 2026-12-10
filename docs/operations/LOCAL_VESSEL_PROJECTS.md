@@ -20,9 +20,9 @@ This is a separate historical project view: current workflow vessel/category lay
 
 ## Import observations
 
-Open **Local vessel projects → Import CSV or KML**. Select a file, review optional identity fields, then choose **Preview import**. The preview reports accepted observations, undated routes and rejected rows/geometries, with up to ten error details. **Add to active project** imports the accepted content only. Review rejection counts before proceeding; the script does not silently claim that every source row was usable. A local session is created if none is active.
+Open **Local vessel projects → Import track file**. Select a CSV, KML, GeoJSON or JSON file, review optional identity fields, then choose **Preview import**. The preview lists accepted observations, undated routes and rejected rows or geometries, with up to ten error details. **Add to active project** imports the accepted content and fits the map to the visible local tracks. A local session is created if none is active. To see timestamped positions beyond the selected window, choose **Use all enabled project dates**.
 
-The import is treated as analyst-supplied AIS material; Voodoo does not make an external verification call. Validation covers structure, identity fields, time and coordinates, not the truth of the original AIS transmission. Original provider observations remain unchanged.
+The dashboard treats imports as analyst-supplied material. It validates structure, identity fields, time and coordinates in the browser. A valid MMSI, IMO or callsign is required to match imported observations against workflow vessels. A timestamped KML or JSON track without those identifiers stays in its own local group.
 
 ### CSV
 
@@ -41,8 +41,16 @@ Use ISO date/time with `Z` or an explicit offset. Unix seconds/milliseconds are 
 - Timestamped `Point` Placemarks are supported with `TimeStamp/when` or time in `ExtendedData`.
 - `gx:Track` pairs each `when` with its corresponding `gx:coord`; mismatched lengths are rejected.
 - `ExtendedData/Data` and `SimpleData` can supply the same identity fields as CSV. Otherwise use the optional identity inputs.
-- A `LineString` without per-point times remains an **undated route**. It is never converted into a series of invented timed AIS positions, connected to the timed workflow track or returned by time-scoped vessel search. **Show undated routes separately** displays it with a dashed line and an explicit popup label.
-- Linked KML, external entities/DTDs and malformed XML are rejected. KMZ, GPX and provider-specific timestamp arrays are outside this first implementation.
+- A `LineString` without per-point times is shown as a dashed **undated route**, including routes without vessel identifiers. Use **Show undated routes separately** to toggle these lines. Time-scoped vessel search uses timestamped observations.
+- Linked KML, external entities/DTDs and malformed XML are rejected. The importer reads KML XML files.
+
+### GeoJSON and JSON
+
+- GeoJSON supports `Point`, `LineString` and `MultiLineString` as geometries, features or members of a `FeatureCollection`. Points get their time and optional vessel identifiers from their properties.
+- For lines, a `coordTimes`, `coord_times` or `timestamps` array assigns one time per coordinate. A `MultiLineString` uses one timestamp array per line. Lines without a timestamp array are undated.
+- JSON accepts single position records, arrays of records and objects with a `points`, `positions`, `observations`, `contacts` or `items` array. Position records accept the CSV aliases for coordinates, time and vessel identifiers, or a `coordinates` pair in longitude/latitude order. An array named `points` or `positions` also defines a track for positions without vessel identifiers. Anonymous points in other collections remain separate.
+- A JSON array of longitude/latitude pairs, or a `coordinates`, `points` or `positions` object field containing those pairs, is imported as a route. Objects can supply per-point timestamps using the same fields as GeoJSON lines.
+- The date and timezone rules are the same as for CSV. The preview rejects coordinates outside the valid range, inconsistent timestamp arrays and positions marked as having unreliable observation times.
 
 ## Identity and position conflicts
 
@@ -60,11 +68,11 @@ Use **New session** to create a separate project and choose the active project f
 
 Workflow context is captured locally after an import, when making a conflict choice and when downloading the active project. It includes matched vessels' usable workflow observations in the current view, not all received traffic. Existing context accumulates without duplicate observation copies and is retained when the upstream source expires. Observation times, source provider, usable source/basis metadata, accuracy and identity-conflict warnings are preserved; arbitrary provider fields and endpoints are excluded. A capture time never replaces an observation time. Saved conflict decisions use stable observation IDs, so a previously accepted workflow position remains available from the local file even when the public history no longer contains it. In project-period mode, downloads preserve the saved context without adding current workflow positions. A local project file is still not a complete repository backup, a complete traffic record or an offline copy of the website.
 
-Earlier `VOODOO_LOCAL_PROJECT_V1` files can be opened and downloaded as V2 without changing their project/import IDs or conflict choices. They have no saved workflow context: already expired source observations cannot be reconstructed retroactively. The page reports projects without captured context. New V2 files intentionally cannot be opened by the old V1 client, preventing that client from silently dropping the new context on export. All context and project files remain local and contain no account token or original raw upload.
+Earlier `VOODOO_LOCAL_PROJECT_V1` files can be opened and downloaded as V2 without changing their project/import IDs or conflict choices. They have no saved workflow context: already expired source observations cannot be reconstructed retroactively. The page reports projects without captured context. New V2 files intentionally cannot be opened by the old V1 client, preventing that client from silently dropping the new context on export. Projects with identifier-free tracks or routes require a dashboard version that supports them. All context and project files remain local and contain no account token or original raw upload.
 
 Use **Open project files** to load one or several projects. Each project has its own visibility switch; imported vessel identities can be compared across enabled projects. Loading the same project ID twice is refused; remove the existing copy before loading a different saved version. **Remove from session** changes only the current page and never deletes a file on disk. The page warns before closing while a project has unsaved changes. A requested download cannot prove that the browser saved the file successfully; check your Downloads folder.
 
-Limits protect browser responsiveness: 10 MiB per CSV/KML, 20 MiB per project file, eight loaded projects and 50,000 total imported observations/route vertices plus saved workflow observations per session. Exceeding a limit rejects the operation rather than discarding context. All accepted project points are retained in the saved file. Map drawing samples up to 300 points per vessel and caps the overlay at 5,000 elements; the status explicitly reports that cap. Split very large or densely overlapping input into separate sessions.
+Limits protect browser responsiveness: 10 MiB per track file, 20 MiB per project file, eight loaded projects and 50,000 total imported observations/route vertices plus saved workflow observations per session. Exceeding a limit rejects the operation rather than discarding context. All accepted project points are retained in the saved file. Map drawing samples up to 300 points per vessel and caps the overlay at 5,000 elements; the status explicitly reports that cap. Split very large or densely overlapping input into separate sessions.
 
 ## Storage guard and unchanged contracts
 
