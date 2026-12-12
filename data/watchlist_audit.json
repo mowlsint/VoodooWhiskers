@@ -1,0 +1,158 @@
+{
+  "generated_at": "2026-12-12T16:27:51+00:00",
+  "rows": 2029,
+  "unique_identity_keys": 2029,
+  "track_sanctions_rows": 2026,
+  "track_shadowfleet_rows": 682,
+  "duplicates": [],
+  "missing_identity_rows": [],
+  "test_or_example_rows": [],
+  "policy": "No automatic deletion. Missing official confirmation should become source_status=source_missing/manual_watch_only, not deletion.",
+  "official_refresh": {
+    "generated_at": "2026-12-12T16:07:44+00:00",
+    "sources": {
+      "eu": {
+        "ok": true,
+        "cache_hit": true,
+        "count": 736,
+        "checked_at": "2026-12-12T04:08:56+00:00"
+      },
+      "uk": {
+        "ok": true,
+        "cache_hit": true,
+        "count": 930,
+        "checked_at": "2026-12-12T04:08:56+00:00"
+      },
+      "ofac": {
+        "ok": true,
+        "cache_hit": true,
+        "count": 1549,
+        "checked_at": "2026-12-12T04:08:56+00:00"
+      }
+    },
+    "added_imos": [],
+    "manual_review": [
+      {
+        "imo": "",
+        "name": "Min Ning De You 078",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "9307205",
+        "name": "LNG SOARS",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "",
+        "name": "MAR AZUL",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "",
+        "name": "BONU 5",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "9032666",
+        "name": "KHURAN",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "",
+        "name": "ST. VITAMIN",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "9894387",
+        "name": "FU YUAN YU 8683",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "",
+        "name": "SHELLEST",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "",
+        "name": "NEGA",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "9171357",
+        "name": "DIVINE POWER",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "9164500",
+        "name": "GLOBAL STAR",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "9248485",
+        "name": "URANUS",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "9236731",
+        "name": "KURDOS",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "9255945",
+        "name": "DIANA",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "9053816",
+        "name": "AL DIAB II",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "9167162",
+        "name": "FELICITA",
+        "reason": "not found in refreshed supported designations; retained for manual review"
+      },
+      {
+        "imo": "",
+        "name": "TODOS VUELVEN",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "",
+        "name": "ARCA DE NOE III",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "",
+        "name": "ARCA DE NOE IV",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "",
+        "name": "ARCA DE NOE V",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "",
+        "name": "REY DE ARCA",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "",
+        "name": "CONQUISTA",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "",
+        "name": "SOLO ES MEJOR",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      },
+      {
+        "imo": "",
+        "name": "COSTA MARLIN",
+        "reason": "no valid IMO; cannot verify against refreshed supported vessel designations"
+      }
+    ],
+    "all_sources_ok": true
+  }
+}

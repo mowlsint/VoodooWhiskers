@@ -1,0 +1,81 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at": "2026-12-12T16:27:47Z",
+  "retention_days": 14,
+  "max_bytes": 23068672,
+  "position_history_path": "data/history/maritime_source_history_21d.jsonl",
+  "coverage_history_path": "data/history/maritime_source_coverage_21d.jsonl",
+  "position_records": 30516,
+  "coverage_records": 252,
+  "records_added_from_current_snapshots": 2307,
+  "dropped_old_or_invalid": 242,
+  "dropped_for_size": 1606,
+  "provider_counts": {
+    "openwaters": 26425,
+    "fintraffic": 2879,
+    "barentswatch": 1212
+  },
+  "provider_position_ranges": {
+    "openwaters": {
+      "min": "2026-12-09T20:27:11Z",
+      "max": "2026-12-12T16:27:44Z"
+    },
+    "fintraffic": {
+      "min": "2026-12-09T20:32:06Z",
+      "max": "2026-12-12T16:07:35Z"
+    },
+    "barentswatch": {
+      "min": "2026-12-09T20:38:40Z",
+      "max": "2026-12-12T16:07:45Z"
+    }
+  },
+  "provider_coverage_ranges": {
+    "fintraffic": {
+      "min": "2026-11-28T20:06:32Z",
+      "max": "2026-12-12T16:07:44Z"
+    },
+    "barentswatch": {
+      "min": "2026-11-28T20:06:35Z",
+      "max": "2026-12-12T16:07:47Z"
+    },
+    "openwaters": {
+      "min": "2026-11-28T20:26:34Z",
+      "max": "2026-12-12T16:27:46Z"
+    }
+  },
+  "sources": {
+    "openwaters": {
+      "ok": true,
+      "path": "data/ais_contacts_openwaters_latest.json",
+      "source_generated_at": "2026-12-12T16:27:46+00:00",
+      "coverage_at": "2026-12-12T16:27:46Z",
+      "coverage_basis": "generated_at",
+      "records_seen": 1695
+    },
+    "fintraffic": {
+      "ok": true,
+      "path": "data/ais_contacts_fintraffic_latest.json",
+      "source_generated_at": "2026-12-12T16:07:44+00:00",
+      "coverage_at": "2026-12-12T16:07:44Z",
+      "coverage_basis": "generated_at",
+      "records_seen": 268
+    },
+    "barentswatch": {
+      "ok": true,
+      "path": "data/ais_contacts_barentswatch_latest.json",
+      "source_generated_at": "2026-12-12T16:07:47+00:00",
+      "coverage_at": "2026-12-12T16:07:47Z",
+      "coverage_basis": "generated_at",
+      "records_seen": 102
+    },
+    "ais_dk_historical": {
+      "ok": true,
+      "path": "data/ais_contacts_aisdk_historical_latest.json",
+      "source_generated_at": "2026-08-26T02:30:30+00:00",
+      "coverage_at": "2026-08-23T23:59:58Z",
+      "coverage_basis": "data_max_timestamp_utc",
+      "records_seen": 242
+    }
+  },
+  "raw_provider_files_persisted": false
+}
