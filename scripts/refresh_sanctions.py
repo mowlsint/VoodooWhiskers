@@ -143,7 +143,7 @@ def get_source(key, session, now, max_age_hours=24, local_file=None):
     previous=json.loads(path.read_text()) if path.exists() else {}
     checked=previous.get("checked_at")
     if local_file is None and checked and (now-datetime.fromisoformat(checked)).total_seconds()<max_age_hours*3600:
-        return previous, {"ok": True, "cache_hit": True, "count": len(previous.get("vessels", [])), "checked_at": checked}
+        return previous, {"ok": True, "cache_hit": True, "count": len({record["imo"] for record in previous.get("vessels", [])}), "checked_at": checked}
     if local_file:
         content=local_file.read_bytes(); headers={}
     else:
@@ -151,7 +151,7 @@ def get_source(key, session, now, max_age_hours=24, local_file=None):
         with session.get(config["url"], headers=headers, timeout=(10, 60), stream=True) as response:
             if response.status_code == 304:
                 previous["checked_at"]=now.isoformat(); atomic_source(path,previous)
-                return previous, {"ok":True,"not_modified":True,"count":len(previous["vessels"]),"checked_at":now.isoformat()}
+                return previous, {"ok":True,"not_modified":True,"count":len({record["imo"] for record in previous["vessels"]}),"checked_at":now.isoformat()}
             response.raise_for_status()
             chunks=[]; size=0
             for chunk in response.iter_content(65536):

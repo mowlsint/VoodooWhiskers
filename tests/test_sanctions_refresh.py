@@ -68,3 +68,39 @@ def test_parse_failure_retains_source_snapshot(tmp_path,monkeypatch):
     with pytest.raises(ValueError):
         sanctions.get_source("uk",None,datetime.now(timezone.utc),local_file=invalid)
     assert (tmp_path/"uk_vessels.json").read_text()==previous
+
+
+def test_source_count_unique_imos_in_cache_and_not_modified(tmp_path, monkeypatch):
+    monkeypatch.setattr(sanctions, "SOURCE_DIR", tmp_path)
+    checked = datetime(2026, 12, 20, 20, 0, tzinfo=timezone.utc)
+    previous = {
+        "checked_at": checked.isoformat(), "etag": "example-etag",
+        "vessels": [
+            {"imo": "9179842", "name": "ANGARA"},
+            {"imo": "9179842", "name": "ANGARA ALIAS"},
+            {"imo": "9915105", "name": "KORYAK FSU"},
+        ],
+    }
+    path = tmp_path / "uk_vessels.json"
+    sanctions.atomic_source(path, previous)
+    _, cached = sanctions.get_source("uk", None, checked)
+    assert cached["cache_hit"] and cached["count"] == 2
+
+    class NotModified:
+        status_code = 304
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class Session:
+        def get(self, url, **kwargs):
+            assert kwargs["headers"] == {"If-None-Match": "example-etag"}
+            return NotModified()
+
+    fresh = checked.replace(day=21)
+    _, unchanged = sanctions.get_source("uk", Session(), fresh)
+    assert unchanged["not_modified"] and unchanged["count"] == 2
+    assert json.loads(path.read_text())["vessels"] == previous["vessels"]
